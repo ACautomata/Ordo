@@ -38,12 +38,7 @@
 
 ## AI 检查
 
-`ai-review.yml` 在每个 PR 提交（`opened`、`reopened`、`ready_for_review`、`synchronize`）时触发两阶段审查：
-
-1. **PR-Agent**（`the-pr-agent/pr-agent`）：用 `glm-5.4` 做快速审查并发评论。
-2. **Claude Code Action**（`ACautomata/claude-code-action`）：仅当本次提交让 PR-Agent 从「有问题」转为「没有问题」（`key_issues_to_review` 为空且 `security_concerns` 为 `No`）时触发，用 `glm-5.4[1m]` 做深入审查。上一次结果记录在 PR 标签 `pr-agent:clean` 上；无问题的状态未发生变化时不重复触发，以节省 token。
-
-两者都通过 `ANTHROPIC_BASE_URL=https://open.bigmodel.cn/api/anthropic` 走 BigModel 的 Anthropic 兼容端点，需要在仓库 Secrets 中添加 `ANTHROPIC_API_KEY`。
+两阶段审查（PR-Agent 每次提交运行；Claude Code Action 仅在 PR-Agent 从有问题转为无问题时运行），行为见 `.github/workflows/ai-review.yml`，需要仓库 secret `ANTHROPIC_API_KEY`。
 
 ## 校验规则
 

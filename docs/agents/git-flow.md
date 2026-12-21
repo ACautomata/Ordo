@@ -15,15 +15,11 @@
 
 - 合并一律使用 `--no-ff`。
 - `main`、`develop` 是受保护分支，只通过 PR 推进；保护规则见 `.github/rulesets/`，新仓库用 `python3 scripts/setup_repo.py` 应用到 GitHub。
-- PR 合入 `develop` 后，`close-linked-issues` 工作流会关闭描述里用关闭关键字（如 `Closes #12`）引用的 issue；GitHub 只在合入默认分支时自动关闭。
+- PR 合入 `develop` 后，`close-linked-issues` 工作流关闭描述里用关闭关键字（如 `Closes #12`）引用的 issue。
 
-## 本地启用
+## AI 检查
 
-`.githooks/` 里的 hooks 默认不生效，每个 clone 启用一次：
-
-```sh
-git config core.hooksPath .githooks
-```
+行为见 `.github/workflows/ai-review.yml`；仓库需配置 secret `ANTHROPIC_API_KEY`。
 
 ## 初始化新仓库
 
