@@ -33,6 +33,8 @@ jobs:
           config.model: "anthropic/glm-5.4"
           config.fallback_models: '["anthropic/glm-5.3-flash"]'
           config.custom_model_max_tokens: "200000"
+          # BigModel's Anthropic-compatible endpoint can take longer than the 120s default.
+          config.ai_timeout: "600"
           ANTHROPIC__KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/anthropic"
           github_action_config.enable_output: "true"
