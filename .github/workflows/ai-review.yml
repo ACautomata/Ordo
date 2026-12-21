@@ -5,7 +5,9 @@ name: AI review
 #   2. Only on the commit that moves PR-Agent from findings to no findings,
 #      Claude Code Action runs a deeper review. The `pr-agent:clean` label
 #      records PR-Agent's previous verdict, so deep review is not re-run on
-#      every later commit that stays clean.
+#      every later commit that stays clean. The deep review job adds the label
+#      only after it succeeds, so a failed deep review is retried on the next
+#      clean commit.
 #
 # Required repository secret: ANTHROPIC_API_KEY (BigModel / Zhipu API key).
 
@@ -14,6 +16,12 @@ on:
     types: [opened, reopened, ready_for_review, synchronize]
 
 permissions: {}
+
+# One run per PR at a time: a newer commit cancels the older run so concurrent
+# runs cannot interleave the pr-agent:clean label updates out of order.
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   pr-agent:
@@ -94,28 +102,25 @@ jobs:
               print("review output lacks key_issues_to_review or security_concerns; treating as not clean")
 
           def gh(*args):
-              subprocess.run(["gh", *args, "--repo", REPO], check=True)
+              return subprocess.run(
+                  ["gh", *args, "--repo", REPO], text=True, capture_output=True
+              )
 
-          # The label holds PR-Agent's verdict from the previous commit. Deep review
-          # runs only when this commit turns the verdict from findings to clean.
-          labels = subprocess.run(
-              ["gh", "pr", "view", PR, "--repo", REPO, "--json", "labels"],
-              check=True,
-              capture_output=True,
-              text=True,
-          )
-          was_clean = any(l["name"] == LABEL for l in json.loads(labels.stdout)["labels"])
+          # The label holds PR-Agent's verdict from the previous reviewed commit.
+          # Deep review runs only when this commit turns the verdict from findings
+          # to clean; the label is set by the deep review job after it succeeds.
+          labels = gh("pr", "view", PR, "--json", "labels")
+          if labels.returncode != 0:
+              print(f"could not read PR labels ({labels.stderr.strip()}); assuming not clean before")
+              was_clean = False
+          else:
+              was_clean = any(l["name"] == LABEL for l in json.loads(labels.stdout)["labels"])
           trigger = clean and not was_clean
 
-          if clean and not was_clean:
-              gh(
-                  "label", "create", LABEL, "--force",
-                  "--color", "0e8a16",
-                  "--description", "PR-Agent found no issues on the latest commit",
-              )
-              gh("pr", "edit", PR, "--add-label", LABEL)
-          elif not clean and was_clean:
-              gh("pr", "edit", PR, "--remove-label", LABEL)
+          if not clean and was_clean:
+              removed = gh("pr", "edit", PR, "--remove-label", LABEL)
+              if removed.returncode != 0:
+                  print(f"warning: could not remove label {LABEL}: {removed.stderr.strip()}")
 
           print(f"clean={clean} was_clean={was_clean} trigger={trigger}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
@@ -169,3 +174,13 @@ jobs:
             --model "glm-5.4[1m]"
             --max-turns 30
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
+
+      - name: Mark PR-Agent verdict as clean
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh label create pr-agent:clean --force \
+            --color 0e8a16 \
+            --description "PR-Agent found no issues on the latest commit" || true
+          gh pr edit "$PR_NUMBER" --add-label pr-agent:clean
