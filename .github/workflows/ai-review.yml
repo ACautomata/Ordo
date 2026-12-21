@@ -16,7 +16,11 @@ permissions: {}
 
 jobs:
   pr-agent:
-    if: github.event.sender.type != 'Bot' && github.event.pull_request.draft == false
+    # Fork PRs do not receive repository secrets; skip them instead of failing.
+    if: >-
+      github.event.sender.type != 'Bot' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:
@@ -49,26 +53,40 @@ jobs:
         env:
           REVIEW: ${{ steps.pragent.outputs.review }}
         run: |
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
           import json
           import os
 
           raw = os.environ.get("REVIEW", "").strip()
+          print(f"PR-Agent review output: {raw[:4000]}")
+
           try:
-              review = json.loads(raw) if raw else None
+              data = json.loads(raw) if raw else None
           except json.JSONDecodeError:
-              review = None
+              data = None
+
+          # PR-Agent writes the review mapping itself; also accept a {"review": {...}} wrapper.
+          review = None
+          if isinstance(data, dict):
+              review = data.get("review") if isinstance(data.get("review"), dict) else data
 
           clean = False
-          if isinstance(review, dict) and review:
+          if (
+              isinstance(review, dict)
+              and "key_issues_to_review" in review
+              and "security_concerns" in review
+          ):
               issues = review.get("key_issues_to_review") or []
               if isinstance(issues, str):
                   issues = [issues] if issues.strip() else []
               security = str(review.get("security_concerns") or "").strip().strip('"').lower()
               security_ok = security in {"", "no", "none"}
               clean = not issues and security_ok
+          else:
+              print("review output lacks key_issues_to_review or security_concerns; treating as not clean")
 
-          print(f"clean={'true' if clean else 'false'}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"clean={'true' if clean else 'false'}\n")
           PY
 
   claude-deep-review:
@@ -79,7 +97,6 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-      id-token: write
     env:
       ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/anthropic"
       ANTHROPIC_MODEL: "glm-5.4[1m]"
