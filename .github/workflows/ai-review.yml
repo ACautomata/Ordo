@@ -1,7 +1,7 @@
 name: AI review
 
 # Two-stage AI review on every PR commit:
-#   1. PR-Agent (fast, cheaper model) reviews the PR.
+#   1. PR-Agent (fast, cheaper model) reviews the PR and updates its description.
 #   2. Only on the commit that moves PR-Agent from findings to no findings,
 #      Claude Code Action runs a deeper review. The `pr-agent:clean` label
 #      records PR-Agent's previous verdict, so deep review is not re-run on
@@ -45,7 +45,7 @@ jobs:
           ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/anthropic"
           github_action_config.enable_output: "true"
           github_action_config.auto_review: "true"
-          github_action_config.auto_describe: "false"
+          github_action_config.auto_describe: "true"
           github_action_config.auto_improve: "false"
           github_action_config.pr_actions: '["opened", "reopened", "ready_for_review", "synchronize"]'
 

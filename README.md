@@ -38,7 +38,7 @@
 
 ## AI 检查
 
-两阶段审查（PR-Agent 每次提交运行；Claude Code Action 仅在 PR-Agent 从有问题转为无问题时运行），行为见 `.github/workflows/ai-review.yml`，需要仓库 secret `ANTHROPIC_API_KEY`。
+两阶段审查（PR-Agent 每次提交运行并生成/更新 PR 描述；Claude Code Action 仅在 PR-Agent 从有问题转为无问题时运行），行为见 `.github/workflows/ai-review.yml`，需要仓库 secret `ANTHROPIC_API_KEY`。
 
 ## 校验规则
 
