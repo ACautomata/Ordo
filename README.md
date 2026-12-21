@@ -13,7 +13,7 @@
 | `scripts/lint_git.py` | 读取 `gitflow.toml` 的校验器（仅 Python 3.11+ 标准库） |
 | `scripts/close_linked_issues.py` | PR 合入 `develop` 后关闭描述中 `Closes #N` 等引用的 issue |
 | `.githooks/` | `pre-commit`、`commit-msg`、`pre-push` 本地钩子 |
-| `.github/workflows/` | `git-flow lint`（PR 校验）与 `close linked issues` |
+| `.github/workflows/` | `git-flow lint`（PR 校验）、`close linked issues` 与 `AI review` |
 | `.github/rulesets/` | GitHub 分支 ruleset 定义（保护 `main`/`develop`、限制分支创建名） |
 | `scripts/setup_repo.py` | 一键启用 hooks、创建 triage 标签、应用 rulesets |
 
@@ -35,6 +35,15 @@
    - `docs/agents/triage-labels.md`：triage 标签映射。
    - `GLOSSARY.md`、`docs/adr/`：补充领域术语与架构决策。
    - `docs/agents/issue-tracker.md`：若外部 PR 也进入 triage，把 **PRs as a request surface** 改为 `yes`。
+
+## AI 检查
+
+`ai-review.yml` 在每个 PR 提交（`opened`、`reopened`、`ready_for_review`、`synchronize`）时触发两阶段审查：
+
+1. **PR-Agent**（`the-pr-agent/pr-agent`）：用 `glm-5.4` 做快速审查并发评论。
+2. **Claude Code Action**（`ACautomata/claude-code-action`）：仅当 PR-Agent 没有发现问题（`key_issues_to_review` 为空且 `security_concerns` 为 `No`）时触发，用 `glm-5.4[1m]` 做深入审查；PR-Agent 已有发现则不触发，以节省 token。
+
+两者都通过 `ANTHROPIC_BASE_URL=https://open.bigmodel.cn/api/anthropic` 走 BigModel 的 Anthropic 兼容端点，需要在仓库 Secrets 中添加 `ANTHROPIC_API_KEY`。
 
 ## 校验规则
 
