@@ -2,9 +2,10 @@ name: AI review
 
 # Two-stage AI review on every PR commit:
 #   1. PR-Agent (fast, cheaper model) reviews the PR.
-#   2. Only when PR-Agent reports no findings (no key issues and no security
-#      concerns), Claude Code Action runs a deeper review. Deep review is
-#      gated so its higher token cost is only spent on PRs that look clean.
+#   2. Only on the commit that moves PR-Agent from findings to no findings,
+#      Claude Code Action runs a deeper review. The `pr-agent:clean` label
+#      records PR-Agent's previous verdict, so deep review is not re-run on
+#      every later commit that stays clean.
 #
 # Required repository secret: ANTHROPIC_API_KEY (BigModel / Zhipu API key).
 
@@ -28,7 +29,7 @@ jobs:
       issues: write
       pull-requests: write
     outputs:
-      clean: ${{ steps.gate.outputs.clean }}
+      trigger: ${{ steps.gate.outputs.trigger }}
     steps:
       - name: PR Agent
         id: pragent
@@ -52,10 +53,17 @@ jobs:
         id: gate
         env:
           REVIEW: ${{ steps.pragent.outputs.review }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           python3 - <<'PY'
           import json
           import os
+          import subprocess
+
+          LABEL = "pr-agent:clean"
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          PR = os.environ["PR_NUMBER"]
 
           raw = os.environ.get("REVIEW", "").strip()
           print(f"PR-Agent review output: {raw[:4000]}")
@@ -85,13 +93,38 @@ jobs:
           else:
               print("review output lacks key_issues_to_review or security_concerns; treating as not clean")
 
+          def gh(*args):
+              subprocess.run(["gh", *args, "--repo", REPO], check=True)
+
+          # The label holds PR-Agent's verdict from the previous commit. Deep review
+          # runs only when this commit turns the verdict from findings to clean.
+          labels = subprocess.run(
+              ["gh", "pr", "view", PR, "--repo", REPO, "--json", "labels"],
+              check=True,
+              capture_output=True,
+              text=True,
+          )
+          was_clean = any(l["name"] == LABEL for l in json.loads(labels.stdout)["labels"])
+          trigger = clean and not was_clean
+
+          if clean and not was_clean:
+              gh(
+                  "label", "create", LABEL, "--force",
+                  "--color", "0e8a16",
+                  "--description", "PR-Agent found no issues on the latest commit",
+              )
+              gh("pr", "edit", PR, "--add-label", LABEL)
+          elif not clean and was_clean:
+              gh("pr", "edit", PR, "--remove-label", LABEL)
+
+          print(f"clean={clean} was_clean={was_clean} trigger={trigger}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write(f"clean={'true' if clean else 'false'}\n")
+              fh.write(f"trigger={'true' if trigger else 'false'}\n")
           PY
 
   claude-deep-review:
     needs: pr-agent
-    if: needs.pr-agent.outputs.clean == 'true'
+    if: needs.pr-agent.outputs.trigger == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
