@@ -1,0 +1,5 @@
+#!/bin/sh
+# Reject commits on protected branches and non-Git-Flow branch names.
+set -eu
+repo_root=$(git rev-parse --show-toplevel)
+exec python3 "$repo_root/scripts/lint_git.py" branch
