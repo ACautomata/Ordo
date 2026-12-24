@@ -7,6 +7,7 @@ import tomllib
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess, run
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 LINT_GIT_PATH = ROOT / ".githooks" / "lib" / "lint_git.py"
@@ -303,10 +304,39 @@ class BranchLifecycleTest(unittest.TestCase):
         self.assertIn("feature/old", gateway.branches)
         self.assertEqual([("feature/old", "sha-80")], gateway.restored)
 
+    def test_failed_open_pr_lookup_aborts_without_deleting_branch(self) -> None:
+        prs = [self.make_pr(90, "feature/done", "Closes #90")]
+        gateway = InMemoryGitHubGateway({90: "CLOSED"}, prs, ["feature/done"])
+
+        def raise_outage() -> list[dict]:
+            raise SystemExit("cannot list open PRs, aborting before any branch deletion: simulated outage")
+
+        gateway.open_prs = raise_outage  # type: ignore[method-assign]
+        engine = self.engine(gateway)
+        with self.assertRaises(SystemExit):
+            engine.run_for_issue(90)
+        with self.assertRaises(SystemExit):
+            engine.run_sweep()
+        self.assertIn("feature/done", gateway.branches)
+        self.assertEqual([], gateway.deleted)
+
+    def test_real_gateway_pr_list_failure_raises_system_exit(self) -> None:
+        gateway = branch_lifecycle.GitHubGateway(ROOT, "owner/repo")
+
+        def failing_gh(*args: str) -> CompletedProcess[str]:
+            return CompletedProcess(args, 1, "", "HTTP 502")
+
+        gateway.gh = failing_gh
+        with self.assertRaises(SystemExit):
+            gateway.open_prs()
+        with self.assertRaises(SystemExit):
+            gateway.closed_prs()
+
 
 class BootstrapSettingsTest(unittest.TestCase):
     def test_ruleset_fingerprint_changes_and_repo_settings_disables_auto_delete(self) -> None:
-        b = bootstrap_repo.Bootstrapper(auto=True, dry_run=False)
+        with mock.patch.object(bootstrap_repo.Bootstrapper, "load_state", return_value={}):
+            b = bootstrap_repo.Bootstrapper(auto=True, dry_run=False)
         fp1 = b.ruleset_fingerprint()
         self.assertEqual(64, len(fp1))
 

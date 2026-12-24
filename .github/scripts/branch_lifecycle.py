@@ -174,14 +174,13 @@ class GitHubGateway:
             "--json", "number,state,mergedAt,headRefName,headRefOid,baseRefName,body",
         )
         if result.returncode != 0:
-            print(f"warning: cannot list non-open PRs: {result.stderr.strip()}", file=sys.stderr)
-            return []
+            raise SystemExit(f"cannot list non-open PRs, aborting before any branch deletion: {result.stderr.strip()}")
         try:
             data = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            return []
+        except json.JSONDecodeError as exc:
+            raise SystemExit(f"invalid PR list JSON from GitHub, aborting: {exc}") from exc
         if not isinstance(data, list):
-            return []
+            raise SystemExit("unexpected non-list PR list response from GitHub, aborting")
         return [pr for pr in data if pr.get("state") != "OPEN"]
 
     def open_prs(self) -> list[dict]:
@@ -190,13 +189,14 @@ class GitHubGateway:
             "--json", "number,headRefName,headRefOid",
         )
         if result.returncode != 0:
-            print(f"warning: cannot list open PRs: {result.stderr.strip()}", file=sys.stderr)
-            return []
+            raise SystemExit(f"cannot list open PRs, aborting before any branch deletion: {result.stderr.strip()}")
         try:
             data = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            return []
-        return data if isinstance(data, list) else []
+        except json.JSONDecodeError as exc:
+            raise SystemExit(f"invalid open PR list JSON from GitHub, aborting: {exc}") from exc
+        if not isinstance(data, list):
+            raise SystemExit("unexpected non-list open PR response from GitHub, aborting")
+        return data
 
     def open_pr_numbers_for_head(self, branch: str, open_prs: list[dict]) -> list[int]:
         return [int(p["number"]) for p in open_prs if p.get("headRefName") == branch]
