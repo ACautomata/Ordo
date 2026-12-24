@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json as jsonlib
 import sys
 import tempfile
 import tomllib
@@ -37,6 +38,7 @@ class InMemoryGitHubGateway:
         self.issues = dict(issues)
         self.prs = [dict(p) for p in prs]
         self.branches = set(branches)
+        self.tips: dict[str, str] = {}
         self.deleted: list[str] = []
         self.restored: list[tuple[str, str]] = []
         self.comments: list[tuple[int, str]] = []
@@ -71,6 +73,15 @@ class InMemoryGitHubGateway:
 
     def branch_exists(self, branch: str) -> bool:
         return branch in self.branches
+
+    def branch_tip(self, branch: str) -> str | None:
+        if branch in self.tips:
+            return self.tips[branch]
+        pr = next(
+            (p for p in self.prs if p.get("headRefName") == branch and not p.get("isCrossRepository", False)),
+            None,
+        )
+        return pr.get("headRefOid") if pr else None
 
     def list_remote_branches(self) -> list[str]:
         return sorted(self.branches)
@@ -191,15 +202,15 @@ class BranchLifecycleTest(unittest.TestCase):
         self.assertIn("release/0.1.0", gateway.branches)
 
     def test_multi_issue_branch_waits_for_all_linked_issues(self) -> None:
-        prs = [self.make_pr(20, "feature/multi", "Closes #7\nCloses #8")]
-        gateway = InMemoryGitHubGateway({7: "CLOSED", 8: "OPEN"}, prs, ["feature/multi"])
+        prs = [self.make_pr(20, "feature/issue-8-multi", "Closes #7")]
+        gateway = InMemoryGitHubGateway({7: "CLOSED", 8: "OPEN"}, prs, ["feature/issue-8-multi"])
         engine = self.engine(gateway)
         engine.run_for_issue(7)
-        self.assertIn("feature/multi", gateway.branches)
+        self.assertIn("feature/issue-8-multi", gateway.branches)
 
         gateway.issues[8] = "CLOSED"
         engine.run_for_issue(8)
-        self.assertIn("feature/multi", gateway.deleted)
+        self.assertIn("feature/issue-8-multi", gateway.deleted)
 
     def test_branch_kept_while_open_pr_or_unlinked(self) -> None:
         prs = [
@@ -332,6 +343,46 @@ class BranchLifecycleTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             gateway.closed_prs()
 
+    def test_reused_branch_name_with_new_tip_is_not_linked_to_old_closed_pr(self) -> None:
+        prs = [self.make_pr(100, "feature/login", "Closes #100")]
+        gateway = InMemoryGitHubGateway({100: "CLOSED"}, prs, ["feature/login"])
+        gateway.tips["feature/login"] = "brand-new-unmerged-commit"
+        self.engine(gateway).run_sweep()
+        self.assertIn("feature/login", gateway.branches)
+        self.assertEqual([], gateway.deleted)
+
+    def test_fork_pr_body_does_not_bind_or_delete_local_branch(self) -> None:
+        local_pr = self.make_pr(101, "release/1.2.3", "Refs #101", state="OPEN", merged=False)
+        fork_pr = self.make_pr(102, "release/1.2.3", "Closes #101", state="CLOSED", merged=False)
+        fork_pr["isCrossRepository"] = True
+        gateway = InMemoryGitHubGateway({101: "CLOSED"}, [local_pr, fork_pr], ["release/1.2.3"])
+        self.engine(gateway).run_sweep()
+        self.assertIn("release/1.2.3", gateway.branches)
+
+    def test_unknown_issue_state_skips_restore_without_comment(self) -> None:
+        prs = [self.make_pr(103, "feature/mystery", "Closes #103")]
+        gateway = InMemoryGitHubGateway({}, prs, [])
+        self.engine(gateway).run_for_deleted_ref("feature/mystery")
+        self.assertNotIn("feature/mystery", gateway.branches)
+        self.assertEqual([], gateway.restored)
+        self.assertEqual([], gateway.comments)
+
+    def test_sweep_closes_leftover_issues_of_merged_prs(self) -> None:
+        pr = self.make_pr(104, "feature/backfill", "Closes #104")
+        gateway = InMemoryGitHubGateway({104: "OPEN"}, [pr], ["feature/backfill"])
+        report = self.engine(gateway).run_sweep()
+        self.assertEqual("CLOSED", gateway.issues[104])
+        self.assertIn(104, report.closed_issues)
+        self.assertIn("feature/backfill", gateway.deleted)
+
+    def test_restore_fallback_ignores_fork_prs(self) -> None:
+        fork_pr = self.make_pr(105, "feature/forked", "Closes #105", state="CLOSED", merged=False)
+        fork_pr["isCrossRepository"] = True
+        local_pr = self.make_pr(106, "feature/forked", "Closes #105", state="CLOSED", merged=True)
+        gateway = InMemoryGitHubGateway({105: "OPEN"}, [fork_pr, local_pr], [])
+        self.engine(gateway).run_for_deleted_ref("feature/forked")
+        self.assertEqual([("feature/forked", "sha-106")], gateway.restored)
+
 
 class BootstrapSettingsTest(unittest.TestCase):
     def test_ruleset_fingerprint_changes_and_repo_settings_disables_auto_delete(self) -> None:
@@ -352,6 +403,93 @@ class BootstrapSettingsTest(unittest.TestCase):
         b.step_repo_settings()
         self.assertTrue(b.done.get("repo_settings"))
         self.assertTrue(any("-X" in c and "PATCH" in c for c in calls))
+
+    def test_subset_matches_ignores_defaults_and_order_but_detects_changes(self) -> None:
+        with mock.patch.object(bootstrap_repo.Bootstrapper, "load_state", return_value={}):
+            b = bootstrap_repo.Bootstrapper(auto=True, dry_run=False)
+        expected = {
+            "enforcement": "active",
+            "rules": [
+                {"type": "deletion"},
+                {"type": "pull_request", "parameters": {"required_approving_review_count": 1}},
+            ],
+        }
+        remote = {
+            "enforcement": "active",
+            "bypass_actors": [],
+            "rules": [
+                {"type": "pull_request", "parameters": {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": False}},
+                {"type": "deletion"},
+            ],
+        }
+        self.assertTrue(b.subset_matches(expected, remote))
+        missing = {"enforcement": "active", "rules": [{"type": "deletion"}]}
+        self.assertFalse(b.subset_matches(expected, missing))
+        changed = {
+            "enforcement": "active",
+            "rules": [
+                {"type": "deletion"},
+                {"type": "pull_request", "parameters": {"required_approving_review_count": 2}},
+            ],
+        }
+        self.assertFalse(b.subset_matches(expected, changed))
+        self.assertFalse(b.subset_matches({**expected, "extra": True}, remote))
+
+    def test_ruleset_hash_gates_resync_and_repo_settings_skips_when_false(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+            bootstrap_repo.Bootstrapper, "load_state", return_value={}
+        ):
+            rules_dir = Path(tmp)
+            spec = {
+                "name": "custom",
+                "target": "branch",
+                "enforcement": "active",
+                "rules": [{"type": "deletion"}],
+            }
+            (rules_dir / "custom.json").write_text(jsonlib.dumps(spec), encoding="utf-8")
+            calls: list[tuple[str, ...]] = []
+
+            def fake_gh(*args: str, env: object = None, input_text: str | None = None) -> CompletedProcess[str]:
+                calls.append(args)
+                if args[:2] == ("api", "repos/{owner}/{repo}/rulesets"):
+                    return CompletedProcess(args, 0, jsonlib.dumps([{"name": "custom", "id": 7}]), "")
+                if args[:2] == ("api", "repos/{owner}/{repo}/rulesets/7") and "-X" not in args:
+                    remote = {**spec, "rules": [{"type": "deletion", "parameters": {}}]}
+                    return CompletedProcess(args, 0, jsonlib.dumps(remote), "")
+                if "--jq" in args:
+                    return CompletedProcess(args, 0, "false\n", "")
+                return CompletedProcess(args, 0, "", "")
+
+            with mock.patch.object(bootstrap_repo, "RULESET_DIR", rules_dir):
+                b = bootstrap_repo.Bootstrapper(auto=True, dry_run=False)
+                b.gh = fake_gh  # type: ignore[method-assign]
+                b.step_rulesets()
+                self.assertEqual(b.ruleset_fingerprint(), b.done.get("rulesets_hash"))
+                self.assertFalse(any("PUT" in c for c in calls))
+
+                (rules_dir / "custom.json").write_text(
+                    jsonlib.dumps({**spec, "enforcement": "disabled"}), encoding="utf-8"
+                )
+                b2 = bootstrap_repo.Bootstrapper(auto=True, dry_run=False)
+                b2.done = dict(b.done)
+                b2.gh = fake_gh  # type: ignore[method-assign]
+                b2.step_rulesets()
+                self.assertTrue(any("PUT" in c for c in calls))
+
+            calls.clear()
+            b.step_repo_settings()
+            self.assertFalse(any("PATCH" in c for c in calls))
+            calls.clear()
+            b.step_repo_settings()
+            self.assertEqual([], calls)
+
+    def test_step_repo_settings_records_warning_on_failure(self) -> None:
+        with mock.patch.object(bootstrap_repo.Bootstrapper, "load_state", return_value={}):
+            b = bootstrap_repo.Bootstrapper(auto=True, dry_run=False)
+            b.gh = lambda *args, env=None, input_text=None: CompletedProcess(args, 1, "", "403 Forbidden")  # type: ignore[method-assign]
+        b.step_repo_settings()
+        self.assertFalse(b.done.get("repo_settings", False))
+        self.assertTrue(b.warnings)
 
 
 if __name__ == "__main__":

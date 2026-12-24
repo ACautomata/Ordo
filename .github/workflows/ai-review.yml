@@ -186,5 +186,5 @@ jobs:
         run: |
           gh label create pr-agent:clean --force \
             --color 0e8a16 \
-            --description "PR-Agent found no issues on the latest commit" || true
+            --description "PR-Agent and deep review passed on the latest clean verdict" || true
           gh pr edit "$PR_NUMBER" --add-label pr-agent:clean

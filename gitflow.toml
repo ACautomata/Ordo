@@ -77,12 +77,16 @@ sync_prs = [
 # - delete_branch_on_merge is kept false by bootstrap so merging a PR never
 #   auto-deletes its head branch.
 # - Closing an issue (or merging a PR with closing keywords, which closes its
-#   issues) deletes the short-lived branches bound to closed issues via closed
-#   PRs or via `issue-<number>` in the branch name. A branch is kept while any
-#   linked issue is open, while it has an open PR, or if no issue is linked.
+#   issues) deletes the short-lived branches bound to closed issues via `issue-<number>`
+#   in the branch name, open PRs, or closed PRs whose headRefOid matches the current
+#   branch tip (same-repository PRs only). A branch is kept while any linked issue
+#   is open, while its issue state is unknown, while it has an open PR, or if no
+#   issue is linked.
 # - A `delete` event watchdog restores a short-lived branch on GitHub if it was
-#   deleted manually on GitHub while any linked issue is still open and an open
-#   PR provides its commit SHA. A scheduled sweep cleans up leftover branches.
+#   deleted manually while any linked issue is confirmed OPEN, using an open PR's
+#   headRefOid or falling back to the newest same-repository PR's headRefOid.
+#   Unknown issue states skip restoration. Sweeps also close leftover open issues
+#   of merged PRs whose head branch still exists, then clean up branches.
 # Issues themselves are closed, never hard-deleted.
 branch_issue_patterns = [
   '(?:^|[-/])issue-(?P<ref>\d+)(?:$|[-/])',

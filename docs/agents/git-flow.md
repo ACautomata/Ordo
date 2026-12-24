@@ -20,7 +20,7 @@
 - 合并 PR 时**不要**加 `--delete-branch`，也不要执行 `git push origin --delete <branch>` 或在 GitHub 网页点击删除分支按钮。
 - 本地 `pre-push` 钩子直接拒绝删除这三类分支（以及受保护的 `main`/`develop`）。
 - 仓库的 `delete_branch_on_merge` 由自举脚本保持为 `false`，确保分支不会在 PR 合并时被 GitHub 自动删掉。
-- **网页/API 误删看门狗**：若有人在 GitHub 网页或 API 手动删掉一个短期分支，只要它关联的 issue 还有未关闭的、且存在对应的 open PR，工作流监听 `delete` 事件会自动用 open PR 的提交 SHA 把分支**恢复回来**，并在 issue 下留言提醒。
+- **网页/API 误删看门狗**：若有人在 GitHub 网页或 API 手动删掉一个短期分支，只要它关联的 issue 中有确认处于 `OPEN` 状态的（查询状态未知的 issue 不触发恢复，避免误恢复），工作流监听 `delete` 事件会优先用 open PR 的 `headRefOid` 把分支**恢复回来**；当 PR 因分支被删而已被 GitHub 自动关闭时，回退到该分支在本仓库最新一条非 fork PR 的 `headRefOid`，并在 issue 下留言提醒。
 
 > 注：为什么不只用 GitHub ruleset 限制删除？因为 GitHub 不允许在个人（User）名下仓库的 ruleset `bypass_actors` 中放行内置 `GitHub Actions`（API 返回 422：`Actor GitHub Actions integration must be part of the ruleset source or owner organization`）。因此这里采用“本地钩子拦截 + `delete_branch_on_merge=false` + `delete` 事件自动恢复 + 定时清扫”的组合，在个人仓库和组织仓库中都可靠生效。
 
@@ -28,23 +28,24 @@
 
 Issue 本身只做**关闭**（保留可追溯记录，不做物理删除）；关闭 issue 会驱动对应短期分支的删除。
 
-工作流 `.github/workflows/issue-branch-lifecycle.yml` 串行（`concurrency` 队列，不并发取消）处理以下事件（调用 `.github/scripts/branch_lifecycle.py`）：
+工作流 `.github/workflows/issue-branch-lifecycle.yml` 通过 `concurrency` 分组串行执行（运行中的任务不会被新任务取消；`delete` 看门狗按分支独立分组，避免被清理任务挤掉）。注意 GitHub 每组只保留一个 pending 任务，极端密集事件下较早排队的 `pull_request` 任务可能被后来的任务顶掉，因此每次清扫（`--sweep` / `--issue`）也会兜底补关「远端分支仍存在、已合并且描述含关闭关键字」的 PR 关联 issue。处理的事件包括：
 
 1. PR 关闭且已合并（目标分支为 `main` 或 `develop`）：
    - 若 PR 描述含关闭关键字（如 `Closes #12`，规则见 `gitflow.toml` 的 `closing_patterns`），自动关闭对应的当前仓库 issue（合入非默认分支时 GitHub 不会自动关，由此补齐），随后进入分支清理。
 2. issue 被关闭（无论是 PR 合并自动关闭，还是人工在 GitHub 网页关闭）：
-   - 触发针对关联 issue 的分支清理。
+   - 触发针对关联 issue 的分支清理（同时执行上述兜底补关）。
 3. 定时任务（每小时 `17 * * * *`）与手动触发（`workflow_dispatch`）：
-   - 执行全量清扫（`--sweep`），自动回收所有满足删除条件的遗留短期分支。
+   - 执行全量清扫（`--sweep`），兜底补关后自动回收所有满足删除条件的遗留短期分支。
 
 分支删除的判定条件（在 `--pr` / `--issue` / `--sweep` 中一致）：
 
 - 分支是 `feature/*`、`release/*`、`hotfix/*`（在 `gitflow.toml` 中标记 `short_lived = true`）；
 - 分支与 issue 的关联至少命中一个来源：
-  - 关联 PR（open 或 closed）的描述中对 issue 使用了关闭关键字（`Closes #N` 等）；
+  - 本仓库（非 fork）open PR 的描述中对 issue 使用了关闭关键字（`Closes #N` 等）；
+  - 本仓库（非 fork）closed/merged PR 的描述中含关闭关键字，且该 PR 的 `headRefOid` 等于分支当前 tip（防止同名重建的新分支被旧 PR 误删）；
   - 分支名包含 `issue-<N>`（如 `feature/issue-42-login`）；
   - 若没有任何关联 issue，则保留不删（避免误删手工创建的临时分支）；
-- 所有关联 issue 均为 `CLOSED` 状态（一个分支关联多个 issue 时，等全部关闭才删）；
+- 所有关联 issue 均确认为 `CLOSED` 状态（一个分支关联多个 issue 时，等全部关闭才删；查询失败或引用了 PR 编号导致状态未知时保留不删）；
 - 该分支当前没有任何处于 `OPEN` 状态的 PR（有 open PR 引用则保留，等 PR 关闭后再清理）。
 
 满足条件删除分支后，脚本会在关联 issue 下留言记录已删除的分支名（带去重标记），便于追溯。

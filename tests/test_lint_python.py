@@ -168,6 +168,31 @@ class LintPythonTest(unittest.TestCase):
             rc = lint_python.PythonRulesEngine(lint_python.PythonRulesConfig(), root=root).run_cli([], True)
             self.assertEqual(0, rc)
 
+    def test_staged_lint_handles_newline_filename_without_worktree_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+            tricky = root / "we\nird.py"
+            tricky.write_text("def bad():\n    pass\n", encoding="utf-8")
+            run(["git", "add", "--", "we\nird.py"], cwd=root, check=True)
+            tricky.write_text("class Clean:\n    pass\n", encoding="utf-8")
+            engine = lint_python.PythonRulesEngine(lint_python.PythonRulesConfig(), root=root)
+            self.assertEqual(1, engine.run_cli(["we\nird.py"], True))
+
+    def test_staged_lint_fails_closed_when_index_read_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+            (root / "a.py").write_text("class Clean:\n    pass\n", encoding="utf-8")
+            run(["git", "add", "a.py"], cwd=root, check=True)
+            engine = lint_python.PythonRulesEngine(lint_python.PythonRulesConfig(), root=root)
+
+            def broken_git(*args: str) -> CompletedProcess[str]:
+                return CompletedProcess(args, 128, "", "git failure")
+
+            engine.git = broken_git  # type: ignore[method-assign]
+            self.assertEqual(2, engine.run_cli(["a.py"], True))
+
 
 class BootstrapTokenTest(unittest.TestCase):
     def test_admin_token_passed_to_labels_and_secrets_calls(self) -> None:

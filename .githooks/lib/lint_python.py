@@ -503,13 +503,32 @@ class PythonRulesEngine:
         except (OSError, TimeoutExpired) as exc:
             return CompletedProcess(["git", *args], 1, "", str(exc))
 
-    def read_index_blobs(self, specs: list[str]) -> dict[str, str]:
-        if not specs:
+    def read_index_blobs(self, rel_paths: list[str]) -> dict[str, str]:
+        if not rel_paths:
             return {}
-        payload = "\0".join(specs).encode("utf-8") + b"\0"
+        ls = self.git("ls-files", "--stage", "-z")
+        if ls.returncode != 0:
+            return {}
+        wanted = set(rel_paths)
+        oid_by_path: dict[str, str] = {}
+        for entry in ls.stdout.split("\0"):
+            if not entry or "\t" not in entry:
+                continue
+            meta, path = entry.split("\t", 1)
+            if path not in wanted:
+                continue
+            fields = meta.split()
+            if len(fields) != 3 or fields[2] != "0":
+                continue
+            oid_by_path[path] = fields[1]
+        ordered = [p for p in rel_paths if p in oid_by_path]
+        if not ordered:
+            return {}
+        oids = [oid_by_path[p] for p in ordered]
+        payload = "".join(f"{oid}\n" for oid in oids).encode("ascii")
         try:
             result = run(
-                ["git", "cat-file", "--batch", "-z"],
+                ["git", "cat-file", "--batch"],
                 cwd=self.root,
                 input=payload,
                 capture_output=True,
@@ -522,25 +541,26 @@ class PythonRulesEngine:
         out: dict[str, str] = {}
         data = result.stdout
         pos = 0
-        for spec in specs:
+        for rel, oid in zip(ordered, oids):
             nl = data.find(b"\n", pos)
             if nl == -1:
-                break
-            parts = data[pos:nl].decode("utf-8", errors="replace").split()
+                return {}
+            parts = data[pos:nl].split()
             pos = nl + 1
-            if len(parts) != 3:
-                continue
+            if len(parts) != 3 or parts[0].decode("ascii", errors="replace") != oid or parts[1] != b"blob":
+                return {}
             try:
                 size = int(parts[2])
             except ValueError:
-                continue
+                return {}
             content = data[pos:pos + size]
+            if len(content) != size:
+                return {}
             pos += size + 1
-            if parts[1] == "blob":
-                try:
-                    out[spec] = content.decode("utf-8")
-                except UnicodeDecodeError:
-                    continue
+            try:
+                out[rel] = content.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
         return out
 
     def repo_rel(self, path: Path) -> str:
@@ -574,14 +594,10 @@ class PythonRulesEngine:
     def read_paths(self, rel_paths: list[str], staged: bool) -> dict[str, str]:
         if not rel_paths:
             return {}
-        found: dict[str, str] = {}
         if staged:
-            specs = [f":0:{rel}" for rel in rel_paths]
-            blobs = self.read_index_blobs(specs)
-            found.update({rel: blobs[spec] for rel, spec in zip(rel_paths, specs) if spec in blobs})
+            return self.read_index_blobs(rel_paths)
+        found: dict[str, str] = {}
         for rel in rel_paths:
-            if rel in found:
-                continue
             full = self.root / rel
             if not full.is_file():
                 continue
