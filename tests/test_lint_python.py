@@ -128,7 +128,7 @@ class LintPythonTest(unittest.TestCase):
             (legacy / "old.py").write_text("class Old:\n    pass\n", encoding="utf-8")
             (root / "clean.py").write_text("class Clean:\n    pass\n", encoding="utf-8")
             run(["git", "add", "."], cwd=root, check=True)
-            run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], cwd=root, check=True)
+            run(["git", "-c", "commit.gpgsign=false", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], cwd=root, check=True)
 
             (root / "clean.py").write_text("class CleanTwo:\n    pass\n", encoding="utf-8")
             run(["git", "add", "clean.py"], cwd=root, check=True)
@@ -148,6 +148,7 @@ class LintPythonTest(unittest.TestCase):
                 encoding="utf-8",
             )
             run(["git", "add", "ports.py"], cwd=root, check=True)
+            run(["git", "-c", "commit.gpgsign=false", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "ports"], cwd=root, check=True)
             (root / "ports.py").write_text("from typing import Protocol\n", encoding="utf-8")
             (root / "adapters.py").write_text(
                 "from ports import Repo\nclass SqlRepo(Repo):\n    def get(self) -> int:\n        return 1\n",
@@ -163,18 +164,28 @@ class LintPythonTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+            lib_dir = root / ".githooks" / "lib"
+            lib_dir.mkdir(parents=True)
+            linter_src = (ROOT / ".githooks" / "lib" / "lint_git.py").read_text(encoding="utf-8")
+            (lib_dir / "lint_git.py").write_text(linter_src, encoding="utf-8")
+            (root / "gitflow.toml").write_text((ROOT / "gitflow.toml").read_text(encoding="utf-8"), encoding="utf-8")
+            hook_src = (ROOT / ".githooks" / "pre-push").read_text(encoding="utf-8")
+            hook = root / ".githooks" / "pre-push"
+            hook.write_text(hook_src, encoding="utf-8")
+
             deletion = f"delete {zeros} refs/heads/legacy_old_branch {sha}\n"
-            rc = run(["sh", str(PRE_PUSH_PATH)], cwd=root, input=deletion, text=True, capture_output=True)
+            rc = run(["sh", str(hook)], cwd=root, input=deletion, text=True, capture_output=True)
             self.assertEqual(0, rc.returncode, rc.stderr)
 
             sha256_zeros = "0" * 64
             deletion256 = f"delete {sha256_zeros} refs/heads/legacy_old_branch {sha}\n"
-            rc = run(["sh", str(PRE_PUSH_PATH)], cwd=root, input=deletion256, text=True, capture_output=True)
+            rc = run(["sh", str(hook)], cwd=root, input=deletion256, text=True, capture_output=True)
             self.assertEqual(0, rc.returncode, rc.stderr)
 
             push = f"push {sha} refs/heads/legacy_old_branch {zeros}\n"
-            rc = run(["sh", str(PRE_PUSH_PATH)], cwd=root, input=push, text=True, capture_output=True)
-            self.assertNotEqual(0, rc.returncode)
+            rc = run(["sh", str(hook)], cwd=root, input=push, text=True, capture_output=True)
+            self.assertEqual(1, rc.returncode, rc.stderr)
+            self.assertIn("not a Git Flow branch name", rc.stderr)
 
 
 class BootstrapTokenTest(unittest.TestCase):
@@ -193,6 +204,7 @@ class BootstrapTokenTest(unittest.TestCase):
         with (
             mock.patch.dict(os.environ, {"GH_ADMIN_TOKEN": "tok123", "ANTHROPIC_API_KEY": "sk-test"}, clear=False),
             mock.patch.object(bootstrap_repo, "ENV_FILE", Path("/nonexistent/.env")),
+            mock.patch.object(bootstrap_repo.Bootstrapper, "load_state", return_value={}),
         ):
             b = bootstrap_repo.Bootstrapper(auto=True, dry_run=False)
             b.gh = fake_gh  # type: ignore[method-assign]

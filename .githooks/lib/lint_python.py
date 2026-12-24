@@ -663,7 +663,6 @@ class PythonRulesEngine:
         context = {**self.read_paths(others, staged), **sources}
         violations = self.check_sources(sources, context, list(sources))
         if not violations:
-            scope = "staged" if staged else "Python"
             print(f"python-rules lint: OK ({len(sources)} {scope} files)")
             return 0
         for v in violations:
