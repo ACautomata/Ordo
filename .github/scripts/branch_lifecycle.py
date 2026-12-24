@@ -1,22 +1,30 @@
 #!/usr/bin/env python3
 """Issue-driven lifecycle for short-lived branches.
 
-Two responsibilities, run by .github/workflows/issue-branch-lifecycle.yml:
+Run by .github/workflows/issue-branch-lifecycle.yml (and safe to run locally):
+
 1. Close issues referenced with closing keywords (e.g. `Closes #12`) when their PR
    merges (GitHub only auto-closes issues for PRs merged into the default branch).
 2. Delete short-lived branches (feature/*, release/*, hotfix/* per gitflow.toml) once
-   every issue linked to the branch is closed. Branches are never deleted manually:
-   the protect-short-lived-branches ruleset only lets GitHub Actions bypass deletion,
-   and the local pre-push hook blocks manual pushes that delete them.
+   every issue linked to the branch is closed. Branch-to-issue links come from
+   closing keywords in PR descriptions and from `issue-<number>` in branch names.
+3. Prevent manual deletion:
+   - Local `pre-push` rejects pushes that delete short-lived branches.
+   - `delete_branch_on_merge` stays false so merging a PR never auto-deletes its branch.
+   - The `delete` event watchdog restores a short-lived branch on GitHub when it was
+     deleted while any linked issue is still open (using an open PR's `headRefOid`
+     to point the branch back at its commit).
+   - A scheduled sweep cleans up any leftover short-lived branches whose linked
+     issues are all closed and which have no open PRs.
 
-Branch-to-issue links come from closing keywords in the PR description and from
-`issue-<number>` in the branch name. A branch is kept while any linked issue is still
-open, while it has an open pull request, or when it has no linked issue at all. Issues
-themselves are closed, never deleted. `--dry-run` previews all actions.
+A branch is kept while any linked issue is open, while it has an open pull request,
+or when it has no linked issue at all. Issues themselves are closed, never deleted.
 
 Usage:
     branch_lifecycle.py --pr NUMBER [--repo OWNER/REPO] [--dry-run]
     branch_lifecycle.py --issue NUMBER [--repo OWNER/REPO] [--dry-run]
+    branch_lifecycle.py --deleted-ref BRANCH_NAME [--repo OWNER/REPO] [--dry-run]
+    branch_lifecycle.py --sweep [--repo OWNER/REPO] [--dry-run]
 """
 
 from __future__ import annotations
@@ -52,6 +60,7 @@ class IssueRef:
 class LifecycleReport:
     closed_issues: list[int] = field(default_factory=list)
     deleted_branches: list[str] = field(default_factory=list)
+    restored_branches: list[str] = field(default_factory=list)
 
 
 class LifecycleRules:
@@ -149,7 +158,7 @@ class GitHubGateway:
     def pr(self, number: int) -> dict | None:
         result = self.gh(
             "pr", "view", str(number), "--repo", self.repo_name(),
-            "--json", "number,state,mergedAt,headRefName,baseRefName,body",
+            "--json", "number,state,mergedAt,headRefName,headRefOid,baseRefName,body",
         )
         if result.returncode != 0:
             print(f"warning: cannot read PR #{number}: {result.stderr.strip()}", file=sys.stderr)
@@ -162,7 +171,7 @@ class GitHubGateway:
     def closed_prs(self, limit: int = 1000) -> list[dict]:
         result = self.gh(
             "pr", "list", "--repo", self.repo_name(), "--state", "closed", "--limit", str(limit),
-            "--json", "number,state,mergedAt,headRefName,baseRefName,body",
+            "--json", "number,state,mergedAt,headRefName,headRefOid,baseRefName,body",
         )
         if result.returncode != 0:
             print(f"warning: cannot list closed PRs: {result.stderr.strip()}", file=sys.stderr)
@@ -173,17 +182,22 @@ class GitHubGateway:
             return []
         return data if isinstance(data, list) else []
 
-    def open_prs_for_head(self, branch: str) -> list[int]:
+    def open_prs(self) -> list[dict]:
         result = self.gh(
-            "pr", "list", "--repo", self.repo_name(), "--state", "open",
-            "--head", branch, "--json", "number",
+            "pr", "list", "--repo", self.repo_name(), "--state", "open", "--limit", "500",
+            "--json", "number,headRefName,headRefOid",
         )
         if result.returncode != 0:
+            print(f"warning: cannot list open PRs: {result.stderr.strip()}", file=sys.stderr)
             return []
         try:
-            return [item["number"] for item in json.loads(result.stdout) if "number" in item]
-        except (json.JSONDecodeError, TypeError):
+            data = json.loads(result.stdout)
+        except json.JSONDecodeError:
             return []
+        return data if isinstance(data, list) else []
+
+    def open_pr_numbers_for_head(self, branch: str, open_prs: list[dict]) -> list[int]:
+        return [int(p["number"]) for p in open_prs if p.get("headRefName") == branch]
 
     def issue_state(self, number: int) -> str | None:
         result = self.gh("issue", "view", str(number), "--repo", self.repo_name(), "--json", "state", "--jq", ".state")
@@ -200,7 +214,7 @@ class GitHubGateway:
 
     def issue_has_marker(self, number: int, marker: str) -> bool:
         result = self.gh(
-            "api", f"repos/{self.repo_name()}/issues/{number}/comments", "--jq", ".[].body"
+            "api", f"repos/{self.repo_name()}/issues/{number}/comments?per_page=100", "--jq", ".[].body"
         )
         if result.returncode != 0:
             return False
@@ -212,6 +226,22 @@ class GitHubGateway:
     def branch_exists(self, branch: str) -> bool:
         encoded = quote(branch, safe="")
         result = self.gh("api", f"repos/{self.repo_name()}/branches/{encoded}", "--jq", ".name")
+        return result.returncode == 0
+
+    def list_remote_branches(self) -> list[str]:
+        result = self.gh(
+            "api", f"repos/{self.repo_name()}/branches?per_page=100", "--paginate",
+            "--jq", ".[].name",
+        )
+        if result.returncode != 0:
+            return []
+        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+    def restore_branch(self, branch: str, sha: str) -> bool:
+        result = self.gh(
+            "api", "-X", "POST", f"repos/{self.repo_name()}/git/refs",
+            "-f", f"ref=refs/heads/{branch}", "-f", f"sha={sha}",
+        )
         return result.returncode == 0
 
     def delete_branch(self, branch: str) -> CompletedProcess[str]:
@@ -226,6 +256,12 @@ class BranchLifecycle:
         self.finder = RefFinder(rules)
         self.dry_run = dry_run
         self.report = LifecycleReport()
+        self.issue_states: dict[int, str | None] = {}
+
+    def state_of(self, number: int) -> str | None:
+        if number not in self.issue_states:
+            self.issue_states[number] = self.gateway.issue_state(number)
+        return self.issue_states[number]
 
     def local_issue_numbers(self, refs: list[IssueRef]) -> set[int]:
         repo = self.gateway.repo_name().lower()
@@ -243,7 +279,7 @@ class BranchLifecycle:
             print(f"PR #{pr['number']} was closed without merging; linked issues are left open")
             return set()
         for number in sorted(numbers):
-            state = self.gateway.issue_state(number)
+            state = self.state_of(number)
             if state is None:
                 print(f"skip #{number}: not found")
                 continue
@@ -255,6 +291,7 @@ class BranchLifecycle:
                 print(f"[dry-run] would close issue #{number}")
                 continue
             if self.gateway.close_issue(number, comment):
+                self.issue_states[number] = "CLOSED"
                 self.report.closed_issues.append(number)
                 print(f"closed issue #{number}")
         return numbers
@@ -267,24 +304,24 @@ class BranchLifecycle:
             numbers |= self.local_issue_numbers(self.finder.from_body(pr.get("body") or ""))
         return numbers
 
-    def cleanup_branch(self, branch: str, prs: list[dict]) -> None:
+    def cleanup_branch(self, branch: str, prs: list[dict], open_prs: list[dict]) -> None:
         if not self.rules.is_short_lived(branch):
             print(f"skip branch {branch}: not a short-lived branch")
             return
-        if not self.gateway.branch_exists(branch):
-            print(f"skip branch {branch}: already deleted")
-            return
-        open_prs = self.gateway.open_prs_for_head(branch)
-        if open_prs:
-            print(f"keep branch {branch}: still used by open PR(s) {open_prs}")
+        open_numbers = self.gateway.open_pr_numbers_for_head(branch, open_prs)
+        if open_numbers:
+            print(f"keep branch {branch}: still used by open PR(s) {open_numbers}")
             return
         linked = self.issues_for_branch(branch, prs)
         if not linked:
             print(f"keep branch {branch}: no linked issue found")
             return
-        open_issues = [n for n in sorted(linked) if self.gateway.issue_state(n) != "CLOSED"]
+        open_issues = [n for n in sorted(linked) if self.state_of(n) != "CLOSED"]
         if open_issues:
             print(f"keep branch {branch}: linked issue(s) still open: {open_issues}")
+            return
+        if not self.gateway.branch_exists(branch):
+            print(f"skip branch {branch}: already deleted")
             return
         if self.dry_run:
             print(f"[dry-run] would delete branch {branch} (issues {sorted(linked)} closed)")
@@ -303,17 +340,19 @@ class BranchLifecycle:
                     f"{marker}\nShort-lived branch `{branch}` was deleted automatically because its linked issue(s) are closed.",
                 )
 
-    def candidate_branches(self, prs: list[dict], seed_branches: set[str], focus_issues: set[int]) -> list[str]:
-        candidates = set(seed_branches)
-        for pr in prs:
-            branch = pr.get("headRefName") or ""
-            if not self.rules.is_short_lived(branch):
+    def all_prs(self, open_prs: list[dict], closed_prs: list[dict]) -> list[dict]:
+        seen: set[int] = set()
+        combined: list[dict] = []
+        for pr in [*open_prs, *closed_prs]:
+            number = pr.get("number")
+            if number is None or number in seen:
                 continue
-            if self.issues_for_branch(branch, prs) & focus_issues:
-                candidates.add(branch)
-        return sorted(candidates)
+            seen.add(int(number))
+            combined.append(pr)
+        return combined
 
     def run_for_pr(self, pr_number: int) -> LifecycleReport:
+        self.issue_states = {}
         pr = self.gateway.pr(pr_number)
         if pr is None:
             return self.report
@@ -321,28 +360,78 @@ class BranchLifecycle:
             print(f"PR #{pr_number} is {pr.get('state')}; lifecycle cleanup runs on closed PRs")
             return self.report
         focus_issues = self.close_linked_issues(pr)
-        prs = [p for p in self.gateway.closed_prs() if p.get("number") != pr_number] + [pr]
-        head = pr.get("headRefName") or ""
-        seeds = {head} if self.rules.is_short_lived(head) else set()
-        for branch in self.candidate_branches(prs, seeds, focus_issues):
-            self.cleanup_branch(branch, prs)
+        open_prs = self.gateway.open_prs()
+        prs = self.all_prs(open_prs, [p for p in self.gateway.closed_prs() if p.get("number") != pr_number] + [pr])
+        candidates = {pr["headRefName"]} if self.rules.is_short_lived(pr.get("headRefName") or "") else set()
+        if focus_issues:
+            for p in prs:
+                branch = p.get("headRefName") or ""
+                if self.rules.is_short_lived(branch) and self.issues_for_branch(branch, prs) & focus_issues:
+                    candidates.add(branch)
+        for branch in sorted(candidates):
+            self.cleanup_branch(branch, prs, open_prs)
         return self.report
 
     def run_for_issue(self, issue_number: int) -> LifecycleReport:
-        state = self.gateway.issue_state(issue_number)
-        if state != "CLOSED":
-            print(f"issue #{issue_number} is {state}; nothing to clean")
+        self.issue_states = {}
+        if self.state_of(issue_number) != "CLOSED":
+            print(f"issue #{issue_number} is {self.issue_states.get(issue_number)}; nothing to clean")
             return self.report
-        prs = self.gateway.closed_prs()
-        seeds: set[str] = set()
-        for pr in prs:
-            branch = pr.get("headRefName") or ""
-            linked = self.local_issue_numbers(self.finder.from_body(pr.get("body") or ""))
-            if issue_number in linked or issue_number in self.finder.from_branch(branch):
-                if self.rules.is_short_lived(branch):
-                    seeds.add(branch)
-        for branch in self.candidate_branches(prs, seeds, {issue_number}):
-            self.cleanup_branch(branch, prs)
+        return self.run_sweep(focus={issue_number}, _fresh=False)
+
+    def run_sweep(self, focus: set[int] | None = None, _fresh: bool = True) -> LifecycleReport:
+        if _fresh:
+            self.issue_states = {}
+        open_prs = self.gateway.open_prs()
+        prs = self.all_prs(open_prs, self.gateway.closed_prs())
+        candidates = {
+            branch for branch in self.gateway.list_remote_branches() if self.rules.is_short_lived(branch)
+        }
+        for p in prs:
+            branch = p.get("headRefName") or ""
+            if self.rules.is_short_lived(branch) and (focus is None or self.issues_for_branch(branch, prs) & focus):
+                candidates.add(branch)
+        for branch in sorted(candidates):
+            if focus is not None:
+                linked = self.issues_for_branch(branch, prs)
+                if not (linked & focus):
+                    continue
+            self.cleanup_branch(branch, prs, open_prs)
+        return self.report
+
+    def run_for_deleted_ref(self, branch: str) -> LifecycleReport:
+        self.issue_states = {}
+        if not self.rules.is_short_lived(branch):
+            print(f"deleted ref {branch} is not a short-lived branch; ignoring")
+            return self.report
+        open_prs = self.gateway.open_prs()
+        prs = self.all_prs(open_prs, self.gateway.closed_prs())
+        linked = self.issues_for_branch(branch, prs)
+        open_issues = [n for n in sorted(linked) if self.state_of(n) != "CLOSED"]
+        if not open_issues:
+            print(f"deleted branch {branch} has no open linked issues ({sorted(linked)}); leaving it deleted")
+            return self.report
+        open_numbers = self.gateway.open_pr_numbers_for_head(branch, open_prs)
+        if not open_numbers:
+            print(f"deleted branch {branch} had open issues {open_issues} but no open PR; nothing to restore")
+            return self.report
+        sha = next((p.get("headRefOid") for p in open_prs if p.get("number") == open_numbers[0]), None)
+        if not sha:
+            return self.report
+        if self.dry_run:
+            print(f"[dry-run] would restore branch {branch} at {sha}")
+            return self.report
+        if self.gateway.restore_branch(branch, sha):
+            self.report.restored_branches.append(branch)
+            print(f"restored manually deleted branch {branch} at {sha[:8]}")
+            marker = f"<!-- branch-lifecycle:restored:{branch}:{sha[:12]} -->"
+            for number in open_issues:
+                if not self.gateway.issue_has_marker(number, marker):
+                    self.gateway.comment_issue(
+                        number,
+                        f"{marker}\nShort-lived branch `{branch}` was manually deleted while this issue is still open, "
+                        f"so it was restored automatically at `{sha[:12]}`. Branches are removed by closing their linked issue.",
+                    )
         return self.report
 
 
@@ -353,6 +442,8 @@ class Cli:
         source = parser.add_mutually_exclusive_group(required=True)
         source.add_argument("--pr", type=int, help="closed pull request number")
         source.add_argument("--issue", type=int, help="closed issue number")
+        source.add_argument("--deleted-ref", help="branch name that was just deleted on GitHub")
+        source.add_argument("--sweep", action="store_true", help="clean up all eligible leftover short-lived branches")
         parser.add_argument("--repo", help="OWNER/REPO (default: current repository)")
         parser.add_argument("--dry-run", action="store_true", help="print actions without changing anything")
         return parser.parse_args(argv)
@@ -363,8 +454,12 @@ class Cli:
         lifecycle = BranchLifecycle(GitHubGateway(ROOT, args.repo), rules, args.dry_run)
         if args.pr is not None:
             lifecycle.run_for_pr(args.pr)
-        else:
+        elif args.issue is not None:
             lifecycle.run_for_issue(args.issue)
+        elif args.deleted_ref is not None:
+            lifecycle.run_for_deleted_ref(args.deleted_ref)
+        else:
+            lifecycle.run_sweep()
         return 0
 
 

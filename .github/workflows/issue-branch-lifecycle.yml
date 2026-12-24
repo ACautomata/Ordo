@@ -6,22 +6,25 @@ on:
     branches: [main, develop]
   issues:
     types: [closed]
+  delete:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
 
 permissions:
   contents: write
   issues: write
   pull-requests: read
 
-# Runs share one queue so concurrent PR merges and manual issue closures never race
-# on branch deletion. GitHub Actions is the only actor allowed to delete short-lived
-# branches by the `protect-short-lived-branches` ruleset.
+# Runs share one queue so concurrent PR merges, issue closures and delete-event
+# watchdog runs never race on branch deletion or restoration.
 concurrency:
   group: issue-branch-lifecycle
   cancel-in-progress: false
 
 jobs:
   lifecycle:
-    if: github.event_name == 'issues' || github.event.pull_request.merged == true
+    if: github.event_name != 'pull_request' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,16 +33,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Close linked issues and delete branches bound to closed issues
+      - name: Run issue-driven branch lifecycle
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
+          DELETED_REF: ${{ github.event.ref }}
+          DELETED_REF_TYPE: ${{ github.event.ref_type }}
         run: |
           set -eu
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            python3 .github/scripts/branch_lifecycle.py --pr "$PR_NUMBER"
-          else
-            python3 .github/scripts/branch_lifecycle.py --issue "$ISSUE_NUMBER"
-          fi
+          case "$EVENT_NAME" in
+            pull_request)
+              python3 .github/scripts/branch_lifecycle.py --pr "$PR_NUMBER"
+              ;;
+            issues)
+              python3 .github/scripts/branch_lifecycle.py --issue "$ISSUE_NUMBER"
+              ;;
+            delete)
+              if [ "$DELETED_REF_TYPE" = "branch" ]; then
+                python3 .github/scripts/branch_lifecycle.py --deleted-ref "$DELETED_REF"
+              fi
+              ;;
+            *)
+              python3 .github/scripts/branch_lifecycle.py --sweep
+              ;;
+          esac

@@ -211,6 +211,18 @@ class Bootstrapper:
         if not failed and not self.dry_run:
             self.done["labels"] = True
 
+    def subset_matches(self, expected: object, actual: object) -> bool:
+        if isinstance(expected, dict) and isinstance(actual, dict):
+            return all(key in actual and self.subset_matches(val, actual[key]) for key, val in expected.items())
+        if isinstance(expected, list) and isinstance(actual, list):
+            if len(expected) != len(actual):
+                return False
+            if all(isinstance(item, dict) and "type" in item for item in expected):
+                by_type = {item["type"]: item for item in actual if isinstance(item, dict) and "type" in item}
+                return all(item["type"] in by_type and self.subset_matches(item, by_type[item["type"]]) for item in expected)
+            return all(any(self.subset_matches(e, a) for a in actual) for e in expected)
+        return expected == actual
+
     def ruleset_matches(self, spec: dict, ruleset_id: int, env: dict[str, str] | None) -> bool:
         remote = self.gh("api", f"repos/{{owner}}/{{repo}}/rulesets/{ruleset_id}", env=env)
         if remote.returncode != 0:
@@ -219,7 +231,7 @@ class Bootstrapper:
             data = json.loads(remote.stdout)
         except json.JSONDecodeError:
             return False
-        return all(data.get(key) == spec.get(key) for key in RULESET_COMPARE_KEYS if key in spec)
+        return all(self.subset_matches(spec[key], data.get(key)) for key in RULESET_COMPARE_KEYS if key in spec)
 
     def ruleset_fingerprint(self) -> str:
         parts = [

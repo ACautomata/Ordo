@@ -17,7 +17,7 @@
 | `.githooks/` | `lib/lint_git.py`（分支/提交/PR 校验）、`lib/lint_python.py`（Python OOP 规则的 AST 确定性检查）与 `pre-commit`、`commit-msg`、`pre-push` 钩子 |
 | `.github/scripts/` | `bootstrap_repo.py`（仓库自举）与 `branch_lifecycle.py`（关闭关联 issue 并自动回收短期分支） |
 | `.github/workflows/` | `git-flow lint`、`issue branch lifecycle` 与 `AI review` |
-| `.github/rulesets/` | GitHub 分支 ruleset 定义（保护 `main`/`develop`、限制分支创建名、禁止手动删除短期分支且只放行 GitHub Actions） |
+| `.github/rulesets/` | GitHub 分支 ruleset 定义（保护 `main`/`develop`、限制分支创建名） |
 
 ## 使用
 
@@ -47,9 +47,8 @@
 
 - 分支：`main`、`develop`（受保护）、`feature/<kebab-case>`、`release/<x.y.z>`、`hotfix/<x.y.z>`、`support/<major>.x`。
 - 提交：Conventional Commits `<type>(<scope>): <summary>`。
-- PR：head → base 符合 Git Flow，描述必须链接至少一个 issue（如 `Closes #12`）。
 - PR：head → base 符合 Git Flow，描述必须链接至少一个 issue（如 `Closes #12`）；`release/*`、`hotfix/*` squash 合入 `main` 后通过 `main` → `develop` 的 merge commit 同步 PR 回合。
-- 短期分支删除：`feature/*`、`release/*`、`hotfix/*` 禁止手动删除（ruleset 只放行 GitHub Actions，本地 `pre-push` 同步拦截，合并 PR 不加 `--delete-branch`），统一由 `issue-branch-lifecycle.yml` 在关联 issue 关闭且分支无 open PR 后自动删除；issue 本身只关闭不物理删除。详见 `docs/agents/git-flow.md`。
+- 短期分支删除：`feature/*`、`release/*`、`hotfix/*` 禁止手动删除（本地 `pre-push` 拦截，合并 PR 不加 `--delete-branch`；网页/API 误删且关联 issue 未关闭时由看门狗自动恢复），统一由 `issue-branch-lifecycle.yml` 在关联 issue 全部关闭且分支无 open PR 后自动删除；issue 本身只关闭不物理删除。详见 `docs/agents/git-flow.md`。
 
 ## Python 提交前确定性检查
 

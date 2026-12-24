@@ -37,6 +37,7 @@ class InMemoryGitHubGateway:
         self.prs = [dict(p) for p in prs]
         self.branches = set(branches)
         self.deleted: list[str] = []
+        self.restored: list[tuple[str, str]] = []
         self.comments: list[tuple[int, str]] = []
 
     def repo_name(self) -> str:
@@ -45,14 +46,14 @@ class InMemoryGitHubGateway:
     def pr(self, number: int) -> dict | None:
         return next((dict(p) for p in self.prs if p["number"] == number), None)
 
-    def closed_prs(self, limit: int = 300) -> list[dict]:
+    def closed_prs(self, limit: int = 1000) -> list[dict]:
         return [dict(p) for p in self.prs if p["state"] == "CLOSED"][:limit]
 
-    def open_prs_for_head(self, branch: str) -> list[int]:
-        return [
-            p["number"] for p in self.prs
-            if p["state"] == "OPEN" and p["headRefName"] == branch
-        ]
+    def open_prs(self) -> list[dict]:
+        return [dict(p) for p in self.prs if p["state"] == "OPEN"]
+
+    def open_pr_numbers_for_head(self, branch: str, open_prs: list[dict]) -> list[int]:
+        return [int(p["number"]) for p in open_prs if p.get("headRefName") == branch]
 
     def issue_state(self, number: int) -> str | None:
         return self.issues.get(number)
@@ -69,6 +70,14 @@ class InMemoryGitHubGateway:
 
     def branch_exists(self, branch: str) -> bool:
         return branch in self.branches
+
+    def list_remote_branches(self) -> list[str]:
+        return sorted(self.branches)
+
+    def restore_branch(self, branch: str, sha: str) -> bool:
+        self.branches.add(branch)
+        self.restored.append((branch, sha))
+        return True
 
     def delete_branch(self, branch: str) -> CompletedProcess[str]:
         self.branches.discard(branch)
@@ -141,6 +150,7 @@ class BranchLifecycleTest(unittest.TestCase):
         return {
             "number": number,
             "headRefName": head,
+            "headRefOid": f"sha-{number}",
             "baseRefName": "develop",
             "body": body,
             "state": state,
@@ -212,6 +222,40 @@ class BranchLifecycleTest(unittest.TestCase):
         engine.run_for_issue(55)
         self.assertEqual(1, gateway.deleted.count("feature/issue-55-login"))
         self.assertEqual(1, len(gateway.comments))
+
+    def test_sweep_cleans_leftover_branches_with_closed_issues_only(self) -> None:
+        prs = [
+            self.make_pr(50, "release/0.1.0", "Closes #3"),
+            self.make_pr(51, "feature/done", "Closes #50"),
+        ]
+        gateway = InMemoryGitHubGateway(
+            {3: "CLOSED", 50: "CLOSED", 51: "OPEN"},
+            prs + [self.make_pr(52, "feature/done", "Closes #51", state="OPEN", merged=False)],
+            ["release/0.1.0", "feature/done", "main", "develop"],
+        )
+        self.engine(gateway).run_sweep()
+        self.assertEqual(["release/0.1.0"], gateway.deleted)
+        self.assertIn("feature/done", gateway.branches)
+        self.assertIn("main", gateway.branches)
+
+    def test_manual_deletion_on_github_restored_when_issue_open(self) -> None:
+        prs = [
+            self.make_pr(60, "feature/live", "Closes #60", state="OPEN", merged=False),
+            self.make_pr(61, "feature/finished", "Closes #61"),
+        ]
+        gateway = InMemoryGitHubGateway(
+            {60: "OPEN", 61: "CLOSED"},
+            prs,
+            [],  # branches were deleted on GitHub already
+        )
+        engine = self.engine(gateway)
+        engine.run_for_deleted_ref("feature/live")
+        self.assertIn("feature/live", gateway.branches)
+        self.assertEqual([("feature/live", "sha-60")], gateway.restored)
+        self.assertEqual(1, len(gateway.comments))
+
+        engine.run_for_deleted_ref("feature/finished")
+        self.assertNotIn("feature/finished", gateway.branches)
 
 
 class BootstrapSettingsTest(unittest.TestCase):

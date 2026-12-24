@@ -72,13 +72,18 @@ sync_prs = [
 ]
 
 [lifecycle]
-# Short-lived branches are never deleted manually: deletion is blocked by the
-# protect-short-lived-branches ruleset (only GitHub Actions may bypass) and by pre-push.
-# Instead, issues drive cleanup: closing an issue closes its linked issues on merge
-# and deletes the short-lived branches bound to closed issues via closed PRs
-# (closing keywords in PR body, or branch names containing `issue-<number>`).
-# Issues themselves are closed, never hard-deleted. Branches that still have an
-# open pull request are kept until that pull request closes.
+# Short-lived branches (short_lived = true in branches.types) follow issues:
+# - Manual `git push --delete` is rejected by the local pre-push hook.
+# - delete_branch_on_merge is kept false by bootstrap so merging a PR never
+#   auto-deletes its head branch.
+# - Closing an issue (or merging a PR with closing keywords, which closes its
+#   issues) deletes the short-lived branches bound to closed issues via closed
+#   PRs or via `issue-<number>` in the branch name. A branch is kept while any
+#   linked issue is open, while it has an open PR, or if no issue is linked.
+# - A `delete` event watchdog restores a short-lived branch on GitHub if it was
+#   deleted manually on GitHub while any linked issue is still open and an open
+#   PR provides its commit SHA. A scheduled sweep cleans up leftover branches.
+# Issues themselves are closed, never hard-deleted.
 branch_issue_patterns = [
   '(?:^|[-/])issue-(?P<ref>\d+)(?:$|[-/])',
 ]
