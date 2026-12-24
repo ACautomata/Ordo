@@ -53,7 +53,7 @@ class Bootstrapper:
         self.actions: list[str] = []
         self.warnings: list[str] = []
         self.timeout = 15 if auto else 60
-        self.done: dict[str, bool] = {} if dry_run else self.load_state()
+        self.done: dict[str, object] = {} if dry_run else self.load_state()
 
     def run_cmd(
         self,
