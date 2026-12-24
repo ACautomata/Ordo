@@ -223,15 +223,23 @@ class BranchLifecycleTest(unittest.TestCase):
         self.assertEqual(1, gateway.deleted.count("feature/issue-55-login"))
         self.assertEqual(1, len(gateway.comments))
 
-    def test_release_branch_linked_only_via_open_or_merged_pr_without_closing_keyword(self) -> None:
-        prs = [self.make_pr(4, "release/0.1.0", "Release 0.1.0, tracks #3")]
-        gateway = InMemoryGitHubGateway({3: "CLOSED"}, prs, ["release/0.1.0"])
+    def test_release_branch_bound_via_pr_body_deleted_once_issue_closed_and_pr_merged(self) -> None:
+        open_pr = self.make_pr(4, "release/0.1.0", "Closes #3", state="OPEN", merged=False)
+        gateway = InMemoryGitHubGateway({3: "OPEN"}, [open_pr], ["release/0.1.0"])
+
+        self.engine(gateway).run_for_issue(3)
+        self.assertIn("release/0.1.0", gateway.branches)
+        self.assertEqual("OPEN", gateway.issues[3])
+
+        gateway.issues[3] = "CLOSED"
         self.engine(gateway).run_for_issue(3)
         self.assertIn("release/0.1.0", gateway.branches)
 
-        gateway.branches.add("release/issue-3")
-        self.engine(gateway).run_for_issue(3)
-        self.assertIn("release/issue-3", gateway.deleted)
+        open_pr["state"] = "CLOSED"
+        open_pr["mergedAt"] = "2026-12-24T00:00:00Z"
+        open_pr["baseRefName"] = "main"
+        self.engine(gateway).run_for_pr(4)
+        self.assertEqual(["release/0.1.0"], gateway.deleted)
 
     def test_sweep_cleans_leftover_branches_with_closed_issues_only(self) -> None:
         prs = [
