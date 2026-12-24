@@ -474,6 +474,20 @@ class BranchLifecycleTest(unittest.TestCase):
         self.assertIn("feature/notip", gateway.branches)
         self.assertEqual([], gateway.deleted)
 
+    def test_failed_restore_is_reported_and_sweep_restores_missing_open_pr_branch(self) -> None:
+        pr = self.make_pr(118, "feature/lost", "Closes #118", state="OPEN", merged=False)
+        gateway = InMemoryGitHubGateway({118: "OPEN"}, [pr], [])
+        gateway.restore_branch = lambda branch, sha: False  # type: ignore[method-assign]
+        engine = self.engine(gateway)
+        engine.run_for_deleted_ref("feature/lost")
+        self.assertEqual(["feature/lost"], engine.failed_restores)
+
+        gateway2 = InMemoryGitHubGateway({118: "OPEN"}, [pr], [])
+        engine2 = self.engine(gateway2)
+        engine2.run_sweep()
+        self.assertIn("feature/lost", gateway2.branches)
+        self.assertEqual([], engine2.failed_restores)
+
     def test_restore_fallback_ignores_fork_prs(self) -> None:
         fork_pr = self.make_pr(105, "feature/forked", "Closes #105", state="CLOSED", merged=False)
         fork_pr["isCrossRepository"] = True

@@ -301,6 +301,7 @@ class BranchLifecycle:
         self.branch_tips: dict[str, str | None] = {}
         self.head_prs: dict[str, list[dict]] = {}
         self.failed_closes: list[int] = []
+        self.failed_restores: list[str] = []
 
     def reset_cache(self) -> None:
         self.issue_states = {}
@@ -487,12 +488,26 @@ class BranchLifecycle:
             self.reset_cache()
         remote_branches = self.gateway.list_remote_branches()
         self.close_merged_pr_issues(self.gateway.closed_prs(), remote_branches)
+        if focus is None:
+            self.restore_missing_open_pr_branches(remote_branches)
         candidates = [branch for branch in remote_branches if self.rules.is_short_lived(branch)]
         for branch in sorted(candidates):
             if focus is not None and not (self.issues_for_branch(branch) & focus):
                 continue
             self.cleanup_branch(branch)
         return self.report
+
+    def restore_missing_open_pr_branches(self, remote_branches: list[str]) -> None:
+        present = set(remote_branches)
+        seen: set[str] = set()
+        for pr in self.gateway.open_prs():
+            if not self.is_local_pr(pr):
+                continue
+            head = pr.get("headRefName") or ""
+            if not head or head in present or head in seen or not self.rules.is_short_lived(head):
+                continue
+            seen.add(head)
+            self.run_for_deleted_ref(head)
 
     def run_for_deleted_ref(self, branch: str) -> LifecycleReport:
         self.reset_cache()
@@ -542,6 +557,10 @@ class BranchLifecycle:
                         f"{marker}\nShort-lived branch `{branch}` was manually deleted while this issue is still open, "
                         f"so it was restored automatically at `{sha[:12]}`. Branches are removed by closing their linked issue.",
                     )
+        else:
+            print(f"warning: failed to restore deleted branch {branch} at {sha[:8]}", file=sys.stderr)
+            if branch not in self.failed_restores:
+                self.failed_restores.append(branch)
         return self.report
 
 
@@ -570,7 +589,7 @@ class Cli:
             lifecycle.run_for_deleted_ref(args.deleted_ref)
         else:
             lifecycle.run_sweep()
-        return 1 if lifecycle.failed_closes else 0
+        return 1 if (lifecycle.failed_closes or lifecycle.failed_restores) else 0
 
 
 def main(argv: list[str] | None = None) -> int:
