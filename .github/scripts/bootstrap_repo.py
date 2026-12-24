@@ -183,7 +183,8 @@ class Bootstrapper:
     def step_labels(self) -> None:
         if self.done.get("labels"):
             return
-        listed = self.gh("label", "list", "--limit", "200", "--json", "name")
+        env = self.admin_env()
+        listed = self.gh("label", "list", "--limit", "200", "--json", "name", env=env)
         if listed.returncode != 0:
             self.warnings.append(f"could not list labels: {listed.stderr.strip()}")
             return
@@ -200,7 +201,7 @@ class Bootstrapper:
             if self.dry_run:
                 self.actions.append(f"would create label {label}")
                 continue
-            created = self.gh("label", "create", label, "--color", color, "--description", desc)
+            created = self.gh("label", "create", label, "--color", color, "--description", desc, env=env)
             if created.returncode == 0:
                 self.actions.append(f"created label {label}")
             else:
@@ -268,7 +269,8 @@ class Bootstrapper:
     def step_secrets(self) -> None:
         if self.done.get("secrets"):
             return
-        listed = self.gh("secret", "list", "--app", "actions", "--json", "name")
+        env = self.admin_env()
+        listed = self.gh("secret", "list", "--app", "actions", "--json", "name", env=env)
         if listed.returncode != 0:
             self.warnings.append(f"could not list Actions secrets: {listed.stderr.strip()}")
             return
@@ -288,7 +290,9 @@ class Bootstrapper:
         if self.dry_run:
             self.actions.append("would set Actions secret ANTHROPIC_API_KEY")
             return
-        result = self.gh("secret", "set", "ANTHROPIC_API_KEY", "--app", "actions", input_text=secret_value)
+        result = self.gh(
+            "secret", "set", "ANTHROPIC_API_KEY", "--app", "actions", env=env, input_text=secret_value
+        )
         if result.returncode == 0:
             self.done["secrets"] = True
             self.actions.append("set Actions secret ANTHROPIC_API_KEY")

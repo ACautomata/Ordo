@@ -503,12 +503,45 @@ class PythonRulesEngine:
         except (OSError, TimeoutExpired) as exc:
             return CompletedProcess(["git", *args], 1, "", str(exc))
 
-    def git_show(self, spec: str) -> str | None:
+    def read_index_blobs(self, specs: list[str]) -> dict[str, str]:
+        if not specs:
+            return {}
+        payload = "".join(f"{spec}\n" for spec in specs).encode("utf-8")
         try:
-            result = run(["git", "show", spec], cwd=self.root, text=True, capture_output=True, timeout=30)
+            result = run(
+                ["git", "cat-file", "--batch"],
+                cwd=self.root,
+                input=payload,
+                capture_output=True,
+                timeout=60,
+            )
         except (OSError, TimeoutExpired):
-            return None
-        return result.stdout if result.returncode == 0 else None
+            return {}
+        if result.returncode != 0:
+            return {}
+        out: dict[str, str] = {}
+        data = result.stdout
+        pos = 0
+        for spec in specs:
+            nl = data.find(b"\n", pos)
+            if nl == -1:
+                break
+            parts = data[pos:nl].decode("utf-8", errors="replace").split()
+            pos = nl + 1
+            if len(parts) != 3:
+                continue
+            try:
+                size = int(parts[2])
+            except ValueError:
+                continue
+            content = data[pos:pos + size]
+            pos += size + 1
+            if parts[1] == "blob":
+                try:
+                    out[spec] = content.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+        return out
 
     def repo_rel(self, path: Path) -> str:
         try:
@@ -538,18 +571,25 @@ class PythonRulesEngine:
         entries = result.stdout.split("\0") if result.returncode == 0 else []
         return sorted({e for e in entries if e and not self.config.is_excluded(e)})
 
-    def read_path(self, rel_path: str, staged: bool) -> str | None:
+    def read_paths(self, rel_paths: list[str], staged: bool) -> dict[str, str]:
+        if not rel_paths:
+            return {}
+        found: dict[str, str] = {}
         if staged:
-            content = self.git_show(f":0:{rel_path}")
-            if content is not None:
-                return content
-        full = self.root / rel_path
-        if not full.is_file():
-            return None
-        try:
-            return full.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            return None
+            specs = [f":0:{rel}" for rel in rel_paths]
+            blobs = self.read_index_blobs(specs)
+            found.update({rel: blobs[spec] for rel, spec in zip(rel_paths, specs) if spec in blobs})
+        for rel in rel_paths:
+            if rel in found:
+                continue
+            full = self.root / rel
+            if not full.is_file():
+                continue
+            try:
+                found[rel] = full.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+        return found
 
     def check_package_dirs(self, paths: list[str]) -> list[Violation]:
         bad_dirs: dict[str, None] = {}
@@ -600,31 +640,28 @@ class PythonRulesEngine:
         sources: dict[str, str],
         package_paths: list[str] | None = None,
     ) -> list[Violation]:
-        return self.check_sources(sources, dict(sources), package_paths or list(sources))
+        return self.check_sources(sources, dict(sources), package_paths if package_paths is not None else list(sources))
 
     def run_cli(self, paths: list[str], staged: bool) -> int:
         rel_paths = sorted({
             (self.repo_rel(Path(p)) if Path(p).is_absolute() else p) for p in paths
         }) if paths else self.default_paths(staged)
         rel_paths = [p for p in rel_paths if not self.config.is_excluded(p)]
+        scope = "staged" if staged else "Python"
+        if not rel_paths:
+            print(f"python-rules lint: OK (0 {scope} files)")
+            return 0
 
-        sources: dict[str, str] = {}
-        for rel in rel_paths:
-            content = self.read_path(rel, staged)
-            if content is None:
+        sources = self.read_paths(rel_paths, staged)
+        missing = [rel for rel in rel_paths if rel not in sources]
+        if missing:
+            for rel in missing:
                 print(f"lint-python: cannot read {rel}", file=sys.stderr)
-                return 2
-            sources[rel] = content
+            return 2
 
-        context = dict(sources)
-        for rel in self.tracked_paths(staged):
-            if rel not in context:
-                content = self.read_path(rel, staged)
-                if content is not None:
-                    context[rel] = content
-
-        package_paths = self.tracked_paths(staged) or list(sources)
-        violations = self.check_sources(sources, context, package_paths)
+        others = [rel for rel in self.tracked_paths(staged) if rel not in sources]
+        context = {**self.read_paths(others, staged), **sources}
+        violations = self.check_sources(sources, context, list(sources))
         if not violations:
             scope = "staged" if staged else "Python"
             print(f"python-rules lint: OK ({len(sources)} {scope} files)")

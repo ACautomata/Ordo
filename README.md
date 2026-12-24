@@ -30,7 +30,7 @@
      echo 'ANTHROPIC_API_KEY=<你的 BigModel key>' > .env
      ```
 
-     `.env` 已在 `.gitignore` 中，不会被提交。也可以在 shell 中 `export ANTHROPIC_API_KEY=...`，或只给规则集配置使用 `GH_ADMIN_TOKEN`。
+     `.env` 已在 `.gitignore` 中，不会被提交。也可以在 shell 中 `export ANTHROPIC_API_KEY=...`；若当前 `gh` 登录 token 权限不足（rulesets、标签或 Actions secrets），可在 `.env` 中另配 `GH_ADMIN_TOKEN`（同时需要 Administration、Secrets、Issues 的读写权限）。
    - 若新仓库为**私有**且个人账号是 **GitHub Free**，GitHub 不会启用私有仓库的 rulesets（需 GitHub Pro 或把仓库设为公开）。
 3. 在仓库目录启动 Claude Code 并接受工作区信任提示：
    - 首次 `SessionStart` 会自动运行 `.github/scripts/bootstrap_repo.py --auto`，完成本地 hooks、`develop` 分支、triage 标签、rulesets、`ANTHROPIC_API_KEY` secret，以及 `mattpocock-skills`、`pstack` 插件安装。

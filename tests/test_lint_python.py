@@ -1,28 +1,33 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from subprocess import run
+from subprocess import CompletedProcess, run
 from types import ModuleType
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 LINTER_PATH = ROOT / ".githooks" / "lib" / "lint_python.py"
+BOOTSTRAP_PATH = ROOT / ".github" / "scripts" / "bootstrap_repo.py"
+PRE_PUSH_PATH = ROOT / ".githooks" / "pre-push"
 
 
 class LinterLoader:
-    def load(self) -> ModuleType:
-        spec = importlib.util.spec_from_file_location("lint_python", LINTER_PATH)
+    def load(self, name: str, path: Path) -> ModuleType:
+        spec = importlib.util.spec_from_file_location(name, path)
         assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
-        sys.modules["lint_python"] = module
+        sys.modules[name] = module
         spec.loader.exec_module(module)
         return module
 
 
-lint_python = LinterLoader().load()
+lint_python = LinterLoader().load("lint_python", LINTER_PATH)
+bootstrap_repo = LinterLoader().load("bootstrap_repo", BOOTSTRAP_PATH)
 
 
 class LintPythonTest(unittest.TestCase):
@@ -113,6 +118,85 @@ class LintPythonTest(unittest.TestCase):
             (root / "clean.py").write_text("def dirty():\n    pass\n", encoding="utf-8")
             rc = lint_python.PythonRulesEngine(lint_python.PythonRulesConfig(), root=root).run_cli([], True)
             self.assertEqual(0, rc)
+
+    def test_staged_py501_only_checks_staged_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+            legacy = root / "legacy_pkg"
+            legacy.mkdir()
+            (legacy / "old.py").write_text("class Old:\n    pass\n", encoding="utf-8")
+            (root / "clean.py").write_text("class Clean:\n    pass\n", encoding="utf-8")
+            run(["git", "add", "."], cwd=root, check=True)
+            run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], cwd=root, check=True)
+
+            (root / "clean.py").write_text("class CleanTwo:\n    pass\n", encoding="utf-8")
+            run(["git", "add", "clean.py"], cwd=root, check=True)
+            engine = lint_python.PythonRulesEngine(lint_python.PythonRulesConfig(), root=root)
+            self.assertEqual(0, engine.run_cli([], True))
+
+            (legacy / "staged.py").write_text("class Staged:\n    pass\n", encoding="utf-8")
+            run(["git", "add", "legacy_pkg/staged.py"], cwd=root, check=True)
+            self.assertEqual(1, engine.run_cli([], True))
+
+    def test_staged_context_uses_index_blobs_for_cross_file_interfaces(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+            (root / "ports.py").write_text(
+                "from typing import Protocol\nclass Repo(Protocol):\n    def get(self) -> int: ...\n",
+                encoding="utf-8",
+            )
+            run(["git", "add", "ports.py"], cwd=root, check=True)
+            (root / "ports.py").write_text("from typing import Protocol\n", encoding="utf-8")
+            (root / "adapters.py").write_text(
+                "from ports import Repo\nclass SqlRepo(Repo):\n    def get(self) -> int:\n        return 1\n",
+                encoding="utf-8",
+            )
+            run(["git", "add", "adapters.py"], cwd=root, check=True)
+            rc = lint_python.PythonRulesEngine(lint_python.PythonRulesConfig(), root=root).run_cli([], True)
+            self.assertEqual(0, rc)
+
+    def test_pre_push_skips_remote_branch_deletion(self) -> None:
+        zeros = "0" * 40
+        sha = "1" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+            deletion = f"delete {zeros} refs/heads/legacy_old_branch {sha}\n"
+            rc = run(["sh", str(PRE_PUSH_PATH)], cwd=root, input=deletion, text=True, capture_output=True)
+            self.assertEqual(0, rc.returncode, rc.stderr)
+
+            push = f"push {sha} refs/heads/legacy_old_branch {zeros}\n"
+            rc = run(["sh", str(PRE_PUSH_PATH)], cwd=root, input=push, text=True, capture_output=True)
+            self.assertNotEqual(0, rc.returncode)
+
+
+class BootstrapTokenTest(unittest.TestCase):
+    def test_admin_token_passed_to_labels_and_secrets_calls(self) -> None:
+        token_env = {"GH_TOKEN": "tok123", "GITHUB_TOKEN": "tok123"}
+        calls: list[tuple[tuple[str, ...], dict[str, str] | None]] = []
+
+        def fake_gh(*args: str, env: dict[str, str] | None = None, input_text: str | None = None) -> CompletedProcess[str]:
+            calls.append((args, env))
+            if args[:2] == ("secret", "list"):
+                return CompletedProcess(args, 0, "[]", "")
+            if args[:2] == ("secret", "set"):
+                return CompletedProcess(args, 0, "", "")
+            return CompletedProcess(args, 0, "[]", "")
+
+        with (
+            mock.patch.dict(os.environ, {"GH_ADMIN_TOKEN": "tok123", "ANTHROPIC_API_KEY": "sk-test"}, clear=False),
+            mock.patch.object(bootstrap_repo, "ENV_FILE", Path("/nonexistent/.env")),
+        ):
+            b = bootstrap_repo.Bootstrapper(auto=True, dry_run=False)
+            b.gh = fake_gh  # type: ignore[method-assign]
+            b.step_labels()
+            b.step_secrets()
+
+        self.assertTrue(calls)
+        for args, env in calls:
+            self.assertEqual(token_env, env, f"call {args} did not use admin_env")
 
 
 if __name__ == "__main__":
