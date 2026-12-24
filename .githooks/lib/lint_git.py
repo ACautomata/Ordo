@@ -307,7 +307,6 @@ class Linter:
             return self.report(errors)
         errors += self.branches.check_branch(args.head)
         errors += self.branches.check_target(args.head, args.base)
-        errors += self.commits.check_issue_link(body)
         rev_range = args.range or f"origin/{args.base}..HEAD"
         errors += self.commits.check_range(self.git, rev_range)
         return self.report(errors)

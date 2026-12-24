@@ -170,17 +170,19 @@ class GitHubGateway:
 
     def closed_prs(self, limit: int = 1000) -> list[dict]:
         result = self.gh(
-            "pr", "list", "--repo", self.repo_name(), "--state", "closed", "--limit", str(limit),
+            "pr", "list", "--repo", self.repo_name(), "--state", "all", "--limit", str(limit),
             "--json", "number,state,mergedAt,headRefName,headRefOid,baseRefName,body",
         )
         if result.returncode != 0:
-            print(f"warning: cannot list closed PRs: {result.stderr.strip()}", file=sys.stderr)
+            print(f"warning: cannot list non-open PRs: {result.stderr.strip()}", file=sys.stderr)
             return []
         try:
             data = json.loads(result.stdout)
         except json.JSONDecodeError:
             return []
-        return data if isinstance(data, list) else []
+        if not isinstance(data, list):
+            return []
+        return [pr for pr in data if pr.get("state") != "OPEN"]
 
     def open_prs(self) -> list[dict]:
         result = self.gh(
@@ -356,8 +358,8 @@ class BranchLifecycle:
         pr = self.gateway.pr(pr_number)
         if pr is None:
             return self.report
-        if pr.get("state") != "CLOSED":
-            print(f"PR #{pr_number} is {pr.get('state')}; lifecycle cleanup runs on closed PRs")
+        if pr.get("state") not in ("CLOSED", "MERGED"):
+            print(f"PR #{pr_number} is {pr.get('state')}; lifecycle cleanup runs on closed or merged PRs")
             return self.report
         focus_issues = self.close_linked_issues(pr)
         open_prs = self.gateway.open_prs()
@@ -412,11 +414,14 @@ class BranchLifecycle:
             print(f"deleted branch {branch} has no open linked issues ({sorted(linked)}); leaving it deleted")
             return self.report
         open_numbers = self.gateway.open_pr_numbers_for_head(branch, open_prs)
-        if not open_numbers:
-            print(f"deleted branch {branch} had open issues {open_issues} but no open PR; nothing to restore")
-            return self.report
         sha = next((p.get("headRefOid") for p in open_prs if p.get("number") == open_numbers[0]), None)
         if not sha:
+            sha = next(
+                (p.get("headRefOid") for p in prs if p.get("headRefName") == branch and p.get("headRefOid")),
+                None,
+            )
+        if not sha:
+            print(f"deleted branch {branch} had open issues {open_issues} but no PR commit SHA is available; nothing to restore")
             return self.report
         if self.dry_run:
             print(f"[dry-run] would restore branch {branch} at {sha}")

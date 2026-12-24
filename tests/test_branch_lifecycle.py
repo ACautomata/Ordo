@@ -47,7 +47,7 @@ class InMemoryGitHubGateway:
         return next((dict(p) for p in self.prs if p["number"] == number), None)
 
     def closed_prs(self, limit: int = 1000) -> list[dict]:
-        return [dict(p) for p in self.prs if p["state"] == "CLOSED"][:limit]
+        return [dict(p) for p in self.prs if p["state"] != "OPEN"][:limit]
 
     def open_prs(self) -> list[dict]:
         return [dict(p) for p in self.prs if p["state"] == "OPEN"]
@@ -146,14 +146,15 @@ class BranchLifecycleTest(unittest.TestCase):
     def setUp(self) -> None:
         self.lifecycle_rules = branch_lifecycle.LifecycleRules.from_file(ROOT / "gitflow.toml")
 
-    def make_pr(self, number: int, head: str, body: str, state: str = "CLOSED", merged: bool = True) -> dict:
+    def make_pr(self, number: int, head: str, body: str, state: str | None = None, merged: bool = True) -> dict:
+        effective_state = state if state is not None else ("MERGED" if merged else "CLOSED")
         return {
             "number": number,
             "headRefName": head,
             "headRefOid": f"sha-{number}",
             "baseRefName": "develop",
             "body": body,
-            "state": state,
+            "state": effective_state,
             "mergedAt": "2026-01-01T00:00:00Z" if merged else None,
         }
 
@@ -235,7 +236,7 @@ class BranchLifecycleTest(unittest.TestCase):
         self.engine(gateway).run_for_issue(3)
         self.assertIn("release/0.1.0", gateway.branches)
 
-        gateway.prs[0]["state"] = "CLOSED"
+        gateway.prs[0]["state"] = "MERGED"
         gateway.prs[0]["mergedAt"] = "2026-12-24T00:00:00Z"
         gateway.prs[0]["baseRefName"] = "main"
         self.engine(gateway).run_for_pr(4)
@@ -274,6 +275,23 @@ class BranchLifecycleTest(unittest.TestCase):
 
         engine.run_for_deleted_ref("feature/finished")
         self.assertNotIn("feature/finished", gateway.branches)
+
+    def test_merged_pr_state_is_merged_not_closed(self) -> None:
+        pr = self.make_pr(70, "feature/real-gh-state", "Closes #70")
+        self.assertEqual("MERGED", pr["state"])
+        gateway = InMemoryGitHubGateway({70: "OPEN"}, [pr], ["feature/real-gh-state"])
+        engine = self.engine(gateway)
+        engine.run_for_pr(70)
+        self.assertEqual("CLOSED", gateway.issues[70])
+        self.assertIn("feature/real-gh-state", gateway.deleted)
+
+    def test_lint_pr_missing_issue_reports_link_violation_once(self) -> None:
+        rc = run(
+            [sys.executable, str(LINT_GIT_PATH), "pull-request", "feature/thing", "develop", "--body", "no link here", "--range", "HEAD..HEAD"],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        self.assertEqual(1, rc.returncode)
+        self.assertEqual(1, rc.stderr.count("pull request description must link an issue"), rc.stderr)
 
 
 class BootstrapSettingsTest(unittest.TestCase):

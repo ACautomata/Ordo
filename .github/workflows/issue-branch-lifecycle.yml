@@ -19,7 +19,7 @@ permissions:
 # Runs share one queue so concurrent PR merges, issue closures and delete-event
 # watchdog runs never race on branch deletion or restoration.
 concurrency:
-  group: issue-branch-lifecycle
+  group: ${{ github.event_name == 'delete' && format('issue-branch-watchdog-{0}', github.event.ref) || 'issue-branch-lifecycle' }}
   cancel-in-progress: false
 
 jobs:
