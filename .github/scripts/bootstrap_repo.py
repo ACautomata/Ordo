@@ -261,7 +261,7 @@ class Bootstrapper:
             self.actions.append("would disable delete_branch_on_merge")
             return
         updated = self.gh(
-            "api", "-X", "PATCH", "repos/{owner}/{repo}", "-f", "delete_branch_on_merge=false", env=env
+            "api", "-X", "PATCH", "repos/{owner}/{repo}", "-F", "delete_branch_on_merge=false", env=env
         )
         if updated.returncode == 0:
             self.done["repo_settings"] = True
