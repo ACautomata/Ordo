@@ -1,7 +1,13 @@
-# Glossary
+# {Context Name}
 
-本项目的领域术语。只描述概念，不描述实现。
+{One or two sentences describing what this context is and why it exists.}
 
-## Term (术语)
+## Language
 
-用一两句话说明这个概念是什么、解决什么问题，以及它和其他术语的区别。
+<!--
+Add domain terms lazily with /domain-modeling, in this format:
+
+**Order**:
+A one or two sentence description of what the term IS.
+_Avoid_: Purchase, transaction
+-->

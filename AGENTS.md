@@ -1,3 +1,5 @@
+# Repository Guidelines
+
 ## Agent skills
 
 ### Issue tracker
@@ -6,7 +8,7 @@ GitHub Issues on this repository. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-See `docs/agents/triage-labels.md`.
+Default five-role label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
@@ -16,4 +18,8 @@ Single-context layout (`GLOSSARY.md` at root, ADRs in `docs/adr/`). See `docs/ag
 
 Git Flow + Conventional Commits: rules live in `gitflow.toml`, process in `docs/agents/git-flow.md`.
 
-Run the same checks locally: `git config core.hooksPath .githooks` (once per clone), then `python3 scripts/lint_git.py check`.
+Run the same checks locally: `git config core.hooksPath .githooks` (once per clone), then `python3 .githooks/lib/lint_git.py check` and `python3 .githooks/lib/lint_python.py`.
+
+## Python code style
+
+Python rules (OOP first, composition over inheritance) are enforced deterministically by `.githooks/lib/lint_python.py` (config and coverage notes in `python-rules.toml`) on staged files in `pre-commit` and on all files in CI.

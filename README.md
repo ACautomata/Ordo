@@ -1,44 +1,47 @@
-# Agent GitFlow Template
+# Ordo
 
-给新仓库用的 agent 协作与 Git Flow 规范模板：`AGENTS.md`、`docs/agents/` 约定、分支与提交信息 lint、Git hooks、CI 工作流，以及 GitHub 分支 ruleset。
+开箱即用的 Agentic Git Flow 仓库模板。基于 GitHub Issues、Matt Pocock 工程技能（`mattpocock-skills`）与 pstack 组织协作，内置 Git Flow + Conventional Commits 分支/提交规范、确定性 Python OOP 检查、两阶段 AI 代码审查，以及首次启动即自动补齐分支、rulesets、triage 标签、Actions secrets 与 Claude 插件的自举机制。
 
 ## 内容
 
 | 路径 | 作用 |
 | --- | --- |
-| `AGENTS.md` | 给 agent 的仓库入口：issue tracker、triage 标签、领域文档、Git Flow 工作流 |
-| `docs/agents/` | 按需加载的细则：`git-flow.md`、`issue-tracker.md`、`triage-labels.md`、`domain.md` |
-| `GLOSSARY.md`、`docs/adr/` | 领域术语与架构决策记录的初始骨架 |
-| `gitflow.toml` | 规则的唯一来源：分支模型、Conventional Commits、PR 规则、关闭关键字 |
-| `scripts/lint_git.py` | 读取 `gitflow.toml` 的校验器（仅 Python 3.11+ 标准库） |
-| `scripts/close_linked_issues.py` | PR 合入 `develop` 后关闭描述中 `Closes #N` 等引用的 issue |
-| `.githooks/` | `pre-commit`、`commit-msg`、`pre-push` 本地钩子 |
-| `.github/workflows/` | `git-flow lint`（PR 校验）、`close linked issues` 与 `AI review` |
+| `AGENTS.md` | 唯一仓库入口（不另建 `CLAUDE.md`，Claude Code 原生读取 `AGENTS.md`），避免 `setup-matt-pocock-skills` 把 `## Agent skills` 写进两个文件 |
+| `docs/agents/` | `issue-tracker.md`、`triage-labels.md`、`domain.md` 与 `setup-matt-pocock-skills` 种子一致；另有 `git-flow.md` |
+| `.claude/settings.json` | 声明 `mattpocock` / `cursor-plugins` 插件市场，启用 `mattpocock-skills` 与 `pstack`，注册 `SessionStart` 自举 hook |
+| `.claude/rules/pstack-models.md` | 项目级 pstack 模型规则（Claude Code 自动加载，格式同 `setup-pstack`） |
+| `.claude/hooks/bootstrap.sh` | 首次启动 Claude Code 时自动执行幂等自举 |
+| `GLOSSARY.md` | 领域术语文档（符合 `domain-modeling` 的 `GLOSSARY-FORMAT.md`）；ADR 按需懒创建于 `docs/adr/0001-<slug>.md` |
+| `gitflow.toml` | Git Flow 与 Conventional Commits 规则的唯一来源 |
+| `python-rules.toml` | Python OOP/组合规则的确定性检查配置（属性上限、允许的第三方基类等）及覆盖范围注释 |
+| `.githooks/` | `lib/lint_git.py`（分支/提交/PR 校验）、`lib/lint_python.py`（Python OOP 规则的 AST 确定性检查）与 `pre-commit`、`commit-msg`、`pre-push` 钩子 |
+| `.github/scripts/` | `bootstrap_repo.py`（仓库自举）与 `close_linked_issues.py`（工作流脚本） |
+| `.github/workflows/` | `git-flow lint`、`close linked issues` 与 `AI review` |
 | `.github/rulesets/` | GitHub 分支 ruleset 定义（保护 `main`/`develop`、限制分支创建名） |
-| `scripts/setup_repo.py` | 一键启用 hooks、创建 triage 标签、应用 rulesets |
 
 ## 使用
 
-1. 在 GitHub 上用 **Use this template** 创建新仓库（或把本仓库复制为新项目）。
-2. clone 后初始化 Git Flow 分支并运行 setup：
+1. 在 GitHub 上用 **Use this template** 创建新仓库（或 `gh repo create <name> --template <owner>/<本模板仓库>`），clone 到本地。
+2. 在本机准备好前置条件：
+   - `gh auth login`（有目标仓库 admin 权限）；
+   - 提供 AI 审查用的 API key（GitHub 不会把模板仓库的 secret 复制给新仓库）：
 
-   ```sh
-   git switch -c develop
-   git push -u origin develop
-   python3 scripts/setup_repo.py
-   ```
+     ```sh
+     echo 'ANTHROPIC_API_KEY=<你的 BigModel key>' > .env
+     ```
 
-   `setup_repo.py` 需要已登录且有仓库 admin 权限的 `gh` CLI。可加 `--dry-run` 预览，或用 `--no-hooks` / `--no-labels` / `--no-rulesets` 跳过某一步。
+     `.env` 已在 `.gitignore` 中，不会被提交。也可以在 shell 中 `export ANTHROPIC_API_KEY=...`，或只给规则集配置使用 `GH_ADMIN_TOKEN`。
+   - 若新仓库为**私有**且个人账号是 **GitHub Free**，GitHub 不会启用私有仓库的 rulesets（需 GitHub Pro 或把仓库设为公开）。
+3. 在仓库目录启动 Claude Code 并接受工作区信任提示：
+   - 首次 `SessionStart` 会自动运行 `.github/scripts/bootstrap_repo.py --auto`，完成本地 hooks、`develop` 分支、triage 标签、rulesets、`ANTHROPIC_API_KEY` secret，以及 `mattpocock-skills`、`pstack` 插件安装。
+   - 若插件是在本次会话中途安装的，执行 `/reload-plugins` 或重开会话即可加载 `/mattpocock-skills:*` 与 `/pstack:*`。
+   - 不启动 Claude Code 时，也可直接运行 `python3 .github/scripts/bootstrap_repo.py`。
 
-3. 按项目实际情况修改：
-   - `gitflow.toml`：分支命名、提交类型、PR 规则。
-   - `docs/agents/triage-labels.md`：triage 标签映射。
-   - `GLOSSARY.md`、`docs/adr/`：补充领域术语与架构决策。
-   - `docs/agents/issue-tracker.md`：若外部 PR 也进入 triage，把 **PRs as a request surface** 改为 `yes`。
+之后可在新仓库里直接运行 `/mattpocock-skills:setup-matt-pocock-skills` 和 `/pstack:setup-pstack` 复核/定制配置：模板预置的文件与这两个技能的标准输出一致。
 
 ## AI 检查
 
-两阶段审查（PR-Agent 每次提交运行并生成/更新 PR 描述；Claude Code Action 仅在 PR-Agent 从有问题转为无问题时运行），行为见 `.github/workflows/ai-review.yml`，需要仓库 secret `ANTHROPIC_API_KEY`。
+两阶段审查（PR-Agent 每次提交运行并生成/更新 PR 描述；Claude Code Action 仅在 PR-Agent 从有问题转为无问题时运行），行为见 `.github/workflows/ai-review.yml`，需要仓库 Actions secret `ANTHROPIC_API_KEY`。
 
 ## 校验规则
 
@@ -46,3 +49,15 @@
 - 提交：Conventional Commits `<type>(<scope>): <summary>`。
 - PR：head → base 符合 Git Flow，描述必须链接至少一个 issue（如 `Closes #12`）。
 - 关闭关键字：PR 合入 `develop` 后自动关闭被引用的 issue。
+
+## Python 提交前确定性检查
+
+`.githooks/lib/lint_python.py` 用纯 `ast` 对 Python OOP/组合规则做确定性检查（零第三方依赖），在 `pre-commit`（检查 git 暂存区中的 `.py` 文件）和 CI（检查全部 `.py` 文件并跑 `tests/test_lint_python.py`）强制执行：
+
+- 禁止模块级自由函数（`main` 除外）及模块级赋值 lambda（`PY101`）。
+- 禁止继承具体实现类；只允许 `Protocol`/`ABC` 接口（含跨文件定义的接口）、异常类、`NamedTuple`/`TypedDict`/`Enum` 及 `python-rules.toml` 里 `allowed_bases` 配置的框架基类（`PY201`）。
+- 普通类最多 10 个实例属性（`dataclass` 等纯数据类豁免），禁止用 `self.context/state/data/options` 存非结构化 `dict` 绕过（`PY301`/`PY302`）。
+- 禁止 `Helper`/`Utils`/`Common` 等泛化类名、下划线开头的私有类名、嵌套/函数内类、纯静态方法工具类（`PY401`–`PY403`）。
+- 禁止目录/包名含下划线（`PY501`）；禁止相对 import、`try` 块内 import、函数或类体内 import（`PY601`–`PY603`）。
+
+哪些属于确定性覆盖、哪些仍需人工评审（如“职责是否单一”“调用方是否依赖接口类型”），已在 `python-rules.toml` 头部注释中逐条写明。手动运行：`python3 .githooks/lib/lint_python.py` 或 `python3 .githooks/lib/lint_python.py --staged`。
