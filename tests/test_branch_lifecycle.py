@@ -6,6 +6,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from subprocess import CompletedProcess, run
 from unittest import mock
@@ -369,11 +370,32 @@ class BranchLifecycleTest(unittest.TestCase):
 
     def test_sweep_closes_leftover_issues_of_merged_prs(self) -> None:
         pr = self.make_pr(104, "feature/backfill", "Closes #104")
+        pr["mergedAt"] = datetime.now(timezone.utc).isoformat()
         gateway = InMemoryGitHubGateway({104: "OPEN"}, [pr], ["feature/backfill"])
         report = self.engine(gateway).run_sweep()
         self.assertEqual("CLOSED", gateway.issues[104])
         self.assertIn(104, report.closed_issues)
         self.assertIn("feature/backfill", gateway.deleted)
+
+    def test_sweep_does_not_close_issue_when_branch_tip_moved_or_merge_old(self) -> None:
+        moved = self.make_pr(107, "feature/moved", "Closes #107")
+        moved["mergedAt"] = datetime.now(timezone.utc).isoformat()
+        old = self.make_pr(108, "feature/oldtip", "Closes #108")
+        old["mergedAt"] = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+        gateway = InMemoryGitHubGateway(
+            {107: "OPEN", 108: "OPEN"}, [moved, old], ["feature/moved", "feature/oldtip"]
+        )
+        gateway.tips["feature/moved"] = "recreated-commit"
+        self.engine(gateway).run_sweep()
+        self.assertEqual("OPEN", gateway.issues[107])
+        self.assertEqual("OPEN", gateway.issues[108])
+        self.assertEqual([], gateway.deleted)
+
+    def test_list_remote_branches_failure_raises_system_exit(self) -> None:
+        gateway = branch_lifecycle.GitHubGateway(ROOT, "owner/repo")
+        gateway.gh = lambda *args: CompletedProcess(args, 1, "", "HTTP 502")
+        with self.assertRaises(SystemExit):
+            gateway.list_remote_branches()
 
     def test_restore_fallback_ignores_fork_prs(self) -> None:
         fork_pr = self.make_pr(105, "feature/forked", "Closes #105", state="CLOSED", merged=False)

@@ -86,7 +86,8 @@ sync_prs = [
 #   deleted manually while any linked issue is confirmed OPEN, using an open PR's
 #   headRefOid or falling back to the newest same-repository PR's headRefOid.
 #   Unknown issue states skip restoration. Sweeps also close leftover open issues
-#   of merged PRs whose head branch still exists, then clean up branches.
+#   of PRs merged in the last 24 hours whose head branch still exists at the merged
+#   headRefOid, then clean up branches.
 # Issues themselves are closed, never hard-deleted.
 branch_issue_patterns = [
   '(?:^|[-/])issue-(?P<ref>\d+)(?:$|[-/])',

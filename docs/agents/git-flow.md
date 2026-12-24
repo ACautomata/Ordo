@@ -28,7 +28,7 @@
 
 Issue 本身只做**关闭**（保留可追溯记录，不做物理删除）；关闭 issue 会驱动对应短期分支的删除。
 
-工作流 `.github/workflows/issue-branch-lifecycle.yml` 通过 `concurrency` 分组串行执行（运行中的任务不会被新任务取消；`delete` 看门狗按分支独立分组，避免被清理任务挤掉）。注意 GitHub 每组只保留一个 pending 任务，极端密集事件下较早排队的 `pull_request` 任务可能被后来的任务顶掉，因此每次清扫（`--sweep` / `--issue`）也会兜底补关「远端分支仍存在、已合并且描述含关闭关键字」的 PR 关联 issue。处理的事件包括：
+工作流 `.github/workflows/issue-branch-lifecycle.yml` 通过 `concurrency` 分组串行执行（运行中的任务不会被新任务取消；`delete` 看门狗按分支独立分组，避免被清理任务挤掉）。注意 GitHub 每组只保留一个 pending 任务，极端密集事件下较早排队的 `pull_request` 任务可能被后来的任务顶掉，因此每次清扫（`--sweep` / `--issue`）也会兜底补关「近 24 小时内合并、远端分支仍存在且当前 tip 仍等于该 PR 的 `headRefOid`、描述含关闭关键字」的 PR 关联 issue（既补漏关，又不会误关人工重开或同名分支重建后新工作的 issue）。处理的事件包括：
 
 1. PR 关闭且已合并（目标分支为 `main` 或 `develop`）：
    - 若 PR 描述含关闭关键字（如 `Closes #12`，规则见 `gitflow.toml` 的 `closing_patterns`），自动关闭对应的当前仓库 issue（合入非默认分支时 GitHub 不会自动关，由此补齐），随后进入分支清理。

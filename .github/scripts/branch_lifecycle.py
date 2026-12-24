@@ -17,10 +17,11 @@ Run by .github/workflows/issue-branch-lifecycle.yml (and safe to run locally):
      deleted while any linked issue is confirmed OPEN (restoring at an open PR's
      `headRefOid`, or the newest same-repository PR's `headRefOid` for that head).
      Unknown issue states skip restoration instead of guessing.
-   - Every sweep also closes still-open closing-keyword issues of merged PRs whose
-     head branch still exists (in case a `pull_request` run was displaced from the
-     single pending queue slot), then cleans up leftover short-lived branches
-     whose linked issues are all closed and which have no open PRs.
+   - Every sweep also closes still-open closing-keyword issues of PRs merged in the
+     last 24 hours whose head branch still exists at the merged `headRefOid` (in
+     case a `pull_request` run was displaced from the single pending queue slot),
+     then cleans up leftover short-lived branches whose linked issues are all
+     closed and which have no open PRs.
 
 A branch is kept while any linked issue is open, while it has an open pull request,
 or when it has no linked issue at all. Issues themselves are closed, never deleted.
@@ -40,6 +41,7 @@ import re
 import sys
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from subprocess import CompletedProcess, run
 from typing import Pattern
@@ -248,7 +250,7 @@ class GitHubGateway:
             "--jq", ".[].name",
         )
         if result.returncode != 0:
-            return []
+            raise SystemExit(f"cannot list remote branches, aborting before any branch deletion: {result.stderr.strip()}")
         return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
     def restore_branch(self, branch: str, sha: str) -> bool:
@@ -327,10 +329,18 @@ class BranchLifecycle:
 
     def close_merged_pr_issues(self, closed_prs: list[dict], remote_branches: list[str]) -> None:
         present = set(remote_branches)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
         for pr in closed_prs:
             if not pr.get("mergedAt") or not self.is_local_pr(pr):
                 continue
-            if (pr.get("headRefName") or "") not in present:
+            try:
+                merged_at = datetime.fromisoformat(str(pr["mergedAt"]).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if merged_at < cutoff:
+                continue
+            head = pr.get("headRefName") or ""
+            if head not in present or pr.get("headRefOid") != self.tip_of(head):
                 continue
             numbers = self.local_issue_numbers(self.finder.from_body(pr.get("body") or ""))
             for number in sorted(numbers):
