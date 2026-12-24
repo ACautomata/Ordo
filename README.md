@@ -15,8 +15,8 @@
 | `gitflow.toml` | Git Flow 与 Conventional Commits 规则的唯一来源 |
 | `python-rules.toml` | Python OOP/组合规则的确定性检查配置（属性上限、允许的第三方基类等）及覆盖范围注释 |
 | `.githooks/` | `lib/lint_git.py`（分支/提交/PR 校验）、`lib/lint_python.py`（Python OOP 规则的 AST 确定性检查）与 `pre-commit`、`commit-msg`、`pre-push` 钩子 |
-| `.github/scripts/` | `bootstrap_repo.py`（仓库自举）与 `close_linked_issues.py`（工作流脚本） |
-| `.github/workflows/` | `git-flow lint`、`close linked issues` 与 `AI review` |
+| `.github/scripts/` | `bootstrap_repo.py`（仓库自举）与 `branch_lifecycle.py`（关闭关联 issue 并自动回收短期分支） |
+| `.github/workflows/` | `git-flow lint`、`issue branch lifecycle` 与 `AI review` |
 | `.github/rulesets/` | GitHub 分支 ruleset 定义（保护 `main`/`develop`、限制分支创建名） |
 
 ## 使用
@@ -30,10 +30,10 @@
      echo 'ANTHROPIC_API_KEY=<你的 BigModel key>' > .env
      ```
 
-     `.env` 已在 `.gitignore` 中，不会被提交。也可以在 shell 中 `export ANTHROPIC_API_KEY=...`，或只给规则集配置使用 `GH_ADMIN_TOKEN`。
+     `.env` 已在 `.gitignore` 中，不会被提交。也可以在 shell 中 `export ANTHROPIC_API_KEY=...`；若当前 `gh` 登录 token 权限不足（rulesets、标签或 Actions secrets），可在 `.env` 中另配 `GH_ADMIN_TOKEN`（同时需要 Administration、Secrets、Issues 的读写权限）。
    - 若新仓库为**私有**且个人账号是 **GitHub Free**，GitHub 不会启用私有仓库的 rulesets（需 GitHub Pro 或把仓库设为公开）。
 3. 在仓库目录启动 Claude Code 并接受工作区信任提示：
-   - 首次 `SessionStart` 会自动运行 `.github/scripts/bootstrap_repo.py --auto`，完成本地 hooks、`develop` 分支、triage 标签、rulesets、`ANTHROPIC_API_KEY` secret，以及 `mattpocock-skills`、`pstack` 插件安装。
+   - 首次 `SessionStart` 会自动运行 `.github/scripts/bootstrap_repo.py --auto`，完成本地 hooks、`develop` 分支、关闭“合并后自动删分支”（交给 issue 生命周期）、triage 标签、rulesets、`ANTHROPIC_API_KEY` secret，以及 `mattpocock-skills`、`pstack` 插件安装。
    - 若插件是在本次会话中途安装的，执行 `/reload-plugins` 或重开会话即可加载 `/mattpocock-skills:*` 与 `/pstack:*`。
    - 不启动 Claude Code 时，也可直接运行 `python3 .github/scripts/bootstrap_repo.py`。
 
@@ -47,8 +47,8 @@
 
 - 分支：`main`、`develop`（受保护）、`feature/<kebab-case>`、`release/<x.y.z>`、`hotfix/<x.y.z>`、`support/<major>.x`。
 - 提交：Conventional Commits `<type>(<scope>): <summary>`。
-- PR：head → base 符合 Git Flow，描述必须链接至少一个 issue（如 `Closes #12`）。
-- 关闭关键字：PR 合入 `develop` 后自动关闭被引用的 issue。
+- PR：head → base 符合 Git Flow，描述必须链接至少一个 issue（如 `Closes #12`）；`release/*`、`hotfix/*` squash 合入 `main` 后通过 `main` → `develop` 的 merge commit 同步 PR 回合。
+- 短期分支删除：`feature/*`、`release/*`、`hotfix/*` 禁止手动删除（本地 `pre-push` 拦截，合并 PR 不加 `--delete-branch`；网页/API 误删且关联 issue 未关闭时由看门狗自动恢复），统一由 `issue-branch-lifecycle.yml` 在关联 issue 全部关闭且分支无 open PR 后自动删除；issue 本身只关闭不物理删除。详见 `docs/agents/git-flow.md`。
 
 ## Python 提交前确定性检查
 

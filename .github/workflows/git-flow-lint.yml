@@ -28,5 +28,5 @@ jobs:
           python3 .githooks/lib/lint_git.py pull-request "$HEAD_BRANCH" "$BASE_BRANCH" --body "$PR_BODY"
       - name: Lint Python OOP rules
         run: python3 .githooks/lib/lint_python.py
-      - name: Test python rules checker
-        run: python3 tests/test_lint_python.py
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests
