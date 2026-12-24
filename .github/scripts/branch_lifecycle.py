@@ -43,7 +43,7 @@ import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from subprocess import CompletedProcess, run
+from subprocess import CompletedProcess, TimeoutExpired, run
 from typing import Pattern
 from urllib.parse import quote
 
@@ -151,7 +151,12 @@ class GitHubGateway:
         self.repo = repo
 
     def gh(self, *args: str) -> CompletedProcess[str]:
-        return run(["gh", *args], cwd=self.cwd, text=True, capture_output=True)
+        try:
+            return run(["gh", *args], cwd=self.cwd, text=True, capture_output=True, timeout=120)
+        except TimeoutExpired:
+            return CompletedProcess(["gh", *args], 124, "", "gh command timed out after 120s")
+        except OSError as exc:
+            return CompletedProcess(["gh", *args], 127, "", str(exc))
 
     def repo_name(self) -> str:
         if self.repo:
