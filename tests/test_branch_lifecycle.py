@@ -293,6 +293,16 @@ class BranchLifecycleTest(unittest.TestCase):
         self.assertEqual(1, rc.returncode)
         self.assertEqual(1, rc.stderr.count("pull request description must link an issue"), rc.stderr)
 
+    def test_deleted_ref_restores_from_closed_pr_when_only_unrelated_open_prs_exist(self) -> None:
+        prs = [
+            self.make_pr(80, "feature/old", "Closes #80"),
+            self.make_pr(81, "feature/unrelated", "Closes #81", state="OPEN", merged=False),
+        ]
+        gateway = InMemoryGitHubGateway({80: "OPEN", 81: "OPEN"}, prs, [])
+        self.engine(gateway).run_for_deleted_ref("feature/old")
+        self.assertIn("feature/old", gateway.branches)
+        self.assertEqual([("feature/old", "sha-80")], gateway.restored)
+
 
 class BootstrapSettingsTest(unittest.TestCase):
     def test_ruleset_fingerprint_changes_and_repo_settings_disables_auto_delete(self) -> None:

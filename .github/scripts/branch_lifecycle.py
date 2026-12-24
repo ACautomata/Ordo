@@ -414,7 +414,7 @@ class BranchLifecycle:
             print(f"deleted branch {branch} has no open linked issues ({sorted(linked)}); leaving it deleted")
             return self.report
         open_numbers = self.gateway.open_pr_numbers_for_head(branch, open_prs)
-        sha = next((p.get("headRefOid") for p in open_prs if p.get("number") == open_numbers[0]), None)
+        sha = next((p.get("headRefOid") for p in open_prs if open_numbers and p.get("number") == open_numbers[0]), None)
         if not sha:
             sha = next(
                 (p.get("headRefOid") for p in prs if p.get("headRefName") == branch and p.get("headRefOid")),
