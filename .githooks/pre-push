@@ -8,7 +8,7 @@ linter="$repo_root/.githooks/lib/lint_git.py"
 
 while read -r _local_ref _local_sha remote_ref _remote_sha; do
     # local sha of all zeros means a branch deletion; nothing is being pushed.
-    [ "$_local_sha" = "0000000000000000000000000000000000000000" ] && continue
+    case "$_local_sha" in *[!0]*) ;; *) continue ;; esac
     case "$remote_ref" in
         refs/heads/*)
             branch=${remote_ref#refs/heads/}

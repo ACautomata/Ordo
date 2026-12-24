@@ -167,6 +167,11 @@ class LintPythonTest(unittest.TestCase):
             rc = run(["sh", str(PRE_PUSH_PATH)], cwd=root, input=deletion, text=True, capture_output=True)
             self.assertEqual(0, rc.returncode, rc.stderr)
 
+            sha256_zeros = "0" * 64
+            deletion256 = f"delete {sha256_zeros} refs/heads/legacy_old_branch {sha}\n"
+            rc = run(["sh", str(PRE_PUSH_PATH)], cwd=root, input=deletion256, text=True, capture_output=True)
+            self.assertEqual(0, rc.returncode, rc.stderr)
+
             push = f"push {sha} refs/heads/legacy_old_branch {zeros}\n"
             rc = run(["sh", str(PRE_PUSH_PATH)], cwd=root, input=push, text=True, capture_output=True)
             self.assertNotEqual(0, rc.returncode)
