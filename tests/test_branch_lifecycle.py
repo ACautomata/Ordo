@@ -235,9 +235,9 @@ class BranchLifecycleTest(unittest.TestCase):
         self.engine(gateway).run_for_issue(3)
         self.assertIn("release/0.1.0", gateway.branches)
 
-        open_pr["state"] = "CLOSED"
-        open_pr["mergedAt"] = "2026-12-24T00:00:00Z"
-        open_pr["baseRefName"] = "main"
+        gateway.prs[0]["state"] = "CLOSED"
+        gateway.prs[0]["mergedAt"] = "2026-12-24T00:00:00Z"
+        gateway.prs[0]["baseRefName"] = "main"
         self.engine(gateway).run_for_pr(4)
         self.assertEqual(["release/0.1.0"], gateway.deleted)
 
