@@ -13,10 +13,10 @@ while read -r _local_ref _local_sha remote_ref _remote_sha; do
     case "$_local_sha" in *[!0]*)
         case "$remote_ref" in
             refs/heads/*)
-                python3 "$linter" branch "$branch" --allow-protected
+                python3 "$linter" branch "$branch" --allow-protected || exit 1
                 if ! python3 "$linter" branch "$branch" --protected-only >/dev/null 2>&1; then
                     if [ "$branch" = "$current_branch" ]; then
-                        python3 "$linter" check --branch "$branch"
+                        python3 "$linter" check --branch "$branch" || exit 1
                     fi
                 fi
                 ;;
@@ -25,7 +25,7 @@ while read -r _local_ref _local_sha remote_ref _remote_sha; do
     *)
         case "$remote_ref" in
             refs/heads/*)
-                python3 "$linter" deletion "$branch"
+                python3 "$linter" deletion "$branch" || exit 1
                 ;;
         esac
         ;;

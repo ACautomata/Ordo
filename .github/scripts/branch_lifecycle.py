@@ -347,16 +347,20 @@ class BranchLifecycle:
                 comment = f"Closed automatically: linked pull request #{pr['number']} was merged."
                 self.close_issue_number(number, comment)
 
-    def issues_for_branch(self, branch: str, prs: list[dict], check_tip: bool = True) -> set[int]:
+    def issues_for_branch(
+        self, branch: str, prs: list[dict], check_tip: bool = True, expected_sha: str | None = None
+    ) -> set[int]:
         numbers = set(self.finder.from_branch(branch))
         candidates = [
             pr for pr in prs
             if pr.get("headRefName") == branch and self.is_local_pr(pr)
         ]
         non_open = [pr for pr in candidates if pr.get("state") != "OPEN"]
-        tip = self.tip_of(branch) if (non_open and check_tip) else None
+        target_sha = expected_sha if expected_sha is not None else (
+            self.tip_of(branch) if non_open else None
+        )
         for pr in candidates:
-            if check_tip and pr.get("state") != "OPEN" and (not tip or pr.get("headRefOid") != tip):
+            if check_tip and pr.get("state") != "OPEN" and (not target_sha or pr.get("headRefOid") != target_sha):
                 continue
             numbers |= self.local_issue_numbers(self.finder.from_body(pr.get("body") or ""))
         return numbers
@@ -364,6 +368,9 @@ class BranchLifecycle:
     def cleanup_branch(self, branch: str, prs: list[dict], open_prs: list[dict]) -> None:
         if not self.rules.is_short_lived(branch):
             print(f"skip branch {branch}: not a short-lived branch")
+            return
+        if not self.gateway.branch_exists(branch):
+            print(f"skip branch {branch}: already deleted")
             return
         open_numbers = self.gateway.open_pr_numbers_for_head(branch, open_prs)
         if open_numbers:
@@ -376,9 +383,6 @@ class BranchLifecycle:
         open_issues = [n for n in sorted(linked) if self.state_of(n) != "CLOSED"]
         if open_issues:
             print(f"keep branch {branch}: linked issue(s) still open: {open_issues}")
-            return
-        if not self.gateway.branch_exists(branch):
-            print(f"skip branch {branch}: already deleted")
             return
         if self.dry_run:
             print(f"[dry-run] would delete branch {branch} (issues {sorted(linked)} closed)")
@@ -466,7 +470,19 @@ class BranchLifecycle:
             return self.report
         open_prs = self.gateway.open_prs()
         prs = self.all_prs(open_prs, self.gateway.closed_prs())
-        linked = self.issues_for_branch(branch, prs, check_tip=False)
+        open_numbers = self.gateway.open_pr_numbers_for_head(branch, open_prs)
+        sha = next((p.get("headRefOid") for p in open_prs if open_numbers and p.get("number") == open_numbers[0]), None)
+        if not sha:
+            local_prs = sorted(
+                (
+                    p for p in prs
+                    if p.get("headRefName") == branch and p.get("headRefOid") and self.is_local_pr(p)
+                ),
+                key=lambda p: int(p.get("number") or 0),
+                reverse=True,
+            )
+            sha = next((p.get("headRefOid") for p in local_prs), None)
+        linked = self.issues_for_branch(branch, prs, check_tip=bool(sha), expected_sha=sha)
         if any(self.state_of(n) is None for n in linked):
             unknown = [n for n in sorted(linked) if self.state_of(n) is None]
             print(f"warning: issue state unknown for {unknown} on deleted branch {branch}; skipping restore", file=sys.stderr)
@@ -475,16 +491,6 @@ class BranchLifecycle:
         if not open_issues:
             print(f"deleted branch {branch} has no open linked issues ({sorted(linked)}); leaving it deleted")
             return self.report
-        open_numbers = self.gateway.open_pr_numbers_for_head(branch, open_prs)
-        sha = next((p.get("headRefOid") for p in open_prs if open_numbers and p.get("number") == open_numbers[0]), None)
-        if not sha:
-            sha = next(
-                (
-                    p.get("headRefOid") for p in prs
-                    if p.get("headRefName") == branch and p.get("headRefOid") and self.is_local_pr(p)
-                ),
-                None,
-            )
         if not sha:
             print(f"deleted branch {branch} had open issues {open_issues} but no PR commit SHA is available; nothing to restore")
             return self.report

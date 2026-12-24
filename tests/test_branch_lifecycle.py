@@ -129,6 +129,20 @@ class BranchRulesTest(unittest.TestCase):
             rc = run(["sh", str(hook)], cwd=root, input=stdin, text=True, capture_output=True)
             self.assertEqual(0, rc.returncode, rc.stderr)
 
+            multi_blocked = (
+                f"delete {ZERO_SHA} refs/heads/feature/login {'1' * 40}\n"
+                f"delete {ZERO_SHA} refs/heads/support/1.x {'1' * 40}\n"
+            )
+            rc = run(["sh", str(hook)], cwd=root, input=multi_blocked, text=True, capture_output=True)
+            self.assertEqual(1, rc.returncode, rc.stderr)
+
+            multi_ok = (
+                f"delete {ZERO_SHA} refs/heads/support/1.x {'1' * 40}\n"
+                f"delete {ZERO_SHA} refs/heads/support/2.x {'1' * 40}\n"
+            )
+            rc = run(["sh", str(hook)], cwd=root, input=multi_ok, text=True, capture_output=True)
+            self.assertEqual(0, rc.returncode, rc.stderr)
+
     def test_linter_cli_deletion_and_sync_pr(self) -> None:
         rc = run(
             [sys.executable, str(LINT_GIT_PATH), "--config", str(ROOT / "gitflow.toml"), "deletion", "release/0.1.0"],
@@ -404,6 +418,20 @@ class BranchLifecycleTest(unittest.TestCase):
         gateway = InMemoryGitHubGateway({105: "OPEN"}, [fork_pr, local_pr], [])
         self.engine(gateway).run_for_deleted_ref("feature/forked")
         self.assertEqual([("feature/forked", "sha-106")], gateway.restored)
+
+    def test_no_delete_restore_flapping_when_stale_pr_has_open_issue(self) -> None:
+        stale_pr = self.make_pr(109, "feature/login", "Closes #107", state="CLOSED", merged=False)
+        merged_pr = self.make_pr(110, "feature/login", "Closes #108")
+        prs = [stale_pr, merged_pr]
+        gateway = InMemoryGitHubGateway({107: "OPEN", 108: "CLOSED"}, prs, ["feature/login"])
+        gateway.tips["feature/login"] = "sha-110"
+        engine = self.engine(gateway)
+        engine.run_for_pr(110)
+        self.assertNotIn("feature/login", gateway.branches)
+
+        engine.run_for_deleted_ref("feature/login")
+        self.assertNotIn("feature/login", gateway.branches)
+        self.assertEqual([], gateway.restored)
 
 
 class BootstrapSettingsTest(unittest.TestCase):
