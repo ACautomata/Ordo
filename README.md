@@ -15,7 +15,8 @@
 | `gitflow.toml` | Git Flow 与 Conventional Commits 规则的唯一来源 |
 | `python-rules.toml` | Python OOP/组合规则的确定性检查配置（属性上限、允许的第三方基类等）及覆盖范围注释 |
 | `.githooks/` | `lib/lint_git.py`（分支/提交/PR 校验）、`lib/lint_python.py`（Python OOP 规则的 AST 确定性检查）与 `pre-commit`、`commit-msg`、`pre-push` 钩子 |
-| `.github/scripts/` | `bootstrap_repo.py`（仓库自举）与 `branch_lifecycle.py`（关闭关联 issue 并自动回收短期分支） |
+| `REVIEW.md` | PR-Agent 和 Claude Code 共用的审查策略 |
+| `.github/scripts/` | 仓库自举、短期分支回收、AI 审查范围与发布逻辑 |
 | `.github/workflows/` | `git-flow lint`、`issue branch lifecycle` 与 `AI review` |
 | `.github/rulesets/` | GitHub 分支 ruleset 定义（保护 `main`/`develop`、限制分支创建名） |
 
@@ -41,7 +42,7 @@
 
 ## AI 检查
 
-两阶段审查（PR-Agent 每次提交运行并生成/更新 PR 描述；Claude Code Action 仅在 PR-Agent 从有问题转为无问题时运行），行为见 `.github/workflows/ai-review.yml`，需要仓库 Actions secret `ANTHROPIC_API_KEY`。
+配置仓库 Actions secret `ANTHROPIC_API_KEY` 后，PR-Agent 先快审并更新 PR 描述，快审没有阻塞问题时再由 Claude Code Action 深审。两者共用一条持续更新的 PR 评论。前两轮审查完整 PR，第三轮起只审增量。第三轮或之后仍有阻塞问题时，工作流会暂停并请作者重新考虑方案。调整后，作者或维护者可评论 `/review restart` 重新开始。详见 [AI 检查与命令](docs/agents/git-flow.md#ai-检查)。
 
 ## 校验规则
 
