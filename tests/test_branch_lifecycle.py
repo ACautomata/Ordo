@@ -1,0 +1,238 @@
+from __future__ import annotations
+
+import importlib.util
+import sys
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+from subprocess import CompletedProcess, run
+
+ROOT = Path(__file__).resolve().parents[1]
+LINT_GIT_PATH = ROOT / ".githooks" / "lib" / "lint_git.py"
+LIFECYCLE_PATH = ROOT / ".github" / "scripts" / "branch_lifecycle.py"
+BOOTSTRAP_PATH = ROOT / ".github" / "scripts" / "bootstrap_repo.py"
+PRE_PUSH_PATH = ROOT / ".githooks" / "pre-push"
+ZERO_SHA = "0" * 40
+
+
+class ModuleLoader:
+    def load(self, name: str, path: Path) -> object:
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+        return module
+
+
+lint_git = ModuleLoader().load("lint_git", LINT_GIT_PATH)
+branch_lifecycle = ModuleLoader().load("branch_lifecycle", LIFECYCLE_PATH)
+bootstrap_repo = ModuleLoader().load("bootstrap_repo", BOOTSTRAP_PATH)
+
+
+class InMemoryGitHubGateway:
+    def __init__(self, issues: dict[int, str], prs: list[dict], branches: list[str]) -> None:
+        self.issues = dict(issues)
+        self.prs = [dict(p) for p in prs]
+        self.branches = set(branches)
+        self.deleted: list[str] = []
+        self.comments: list[tuple[int, str]] = []
+
+    def repo_name(self) -> str:
+        return "owner/repo"
+
+    def pr(self, number: int) -> dict | None:
+        return next((dict(p) for p in self.prs if p["number"] == number), None)
+
+    def closed_prs(self, limit: int = 300) -> list[dict]:
+        return [dict(p) for p in self.prs if p["state"] == "CLOSED"][:limit]
+
+    def open_prs_for_head(self, branch: str) -> list[int]:
+        return [
+            p["number"] for p in self.prs
+            if p["state"] == "OPEN" and p["headRefName"] == branch
+        ]
+
+    def issue_state(self, number: int) -> str | None:
+        return self.issues.get(number)
+
+    def close_issue(self, number: int, comment: str) -> bool:
+        self.issues[number] = "CLOSED"
+        return True
+
+    def issue_has_marker(self, number: int, marker: str) -> bool:
+        return any(n == number and marker in body for n, body in self.comments)
+
+    def comment_issue(self, number: int, body: str) -> None:
+        self.comments.append((number, body))
+
+    def branch_exists(self, branch: str) -> bool:
+        return branch in self.branches
+
+    def delete_branch(self, branch: str) -> CompletedProcess[str]:
+        self.branches.discard(branch)
+        self.deleted.append(branch)
+        return CompletedProcess(["gh"], 0, "", "")
+
+
+class BranchRulesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        with (ROOT / "gitflow.toml").open("rb") as fh:
+            self.rules = tomllib.load(fh)
+
+    def test_manual_deletion_blocked_for_short_lived_and_protected(self) -> None:
+        rules = lint_git.BranchRules(self.rules)
+        for branch in ("main", "develop", "feature/login", "release/0.1.0", "hotfix/0.1.1"):
+            self.assertNotEqual([], rules.check_deletion(branch), branch)
+        self.assertEqual([], rules.check_deletion("support/1.x"))
+
+    def test_pre_push_rejects_deleting_release_branch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+            lib_dir = root / ".githooks" / "lib"
+            lib_dir.mkdir(parents=True)
+            (lib_dir / "lint_git.py").write_text(LINT_GIT_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+            (root / "gitflow.toml").write_text((ROOT / "gitflow.toml").read_text(encoding="utf-8"), encoding="utf-8")
+            hook = root / ".githooks" / "pre-push"
+            hook.write_text(PRE_PUSH_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+
+            for branch in ("release/0.1.0", "feature/old-name", "main"):
+                stdin = f"delete {ZERO_SHA} refs/heads/{branch} {'1' * 40}\n"
+                rc = run(["sh", str(hook)], cwd=root, input=stdin, text=True, capture_output=True)
+                self.assertNotEqual(0, rc.returncode, f"deletion of {branch} should be rejected: {rc.stdout}")
+
+            stdin = f"delete {ZERO_SHA} refs/heads/support/1.x {'1' * 40}\n"
+            rc = run(["sh", str(hook)], cwd=root, input=stdin, text=True, capture_output=True)
+            self.assertEqual(0, rc.returncode, rc.stderr)
+
+    def test_linter_cli_deletion_and_sync_pr(self) -> None:
+        rc = run(
+            [sys.executable, str(LINT_GIT_PATH), "--config", str(ROOT / "gitflow.toml"), "deletion", "release/0.1.0"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(1, rc.returncode)
+
+        sync_ok = run(
+            [sys.executable, str(LINT_GIT_PATH), "pull-request", "main", "develop", "--body", "Sync main back into develop. Ref https://github.com/o/r/issues/3"],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        self.assertEqual(0, sync_ok.returncode, sync_ok.stderr)
+
+        sync_no_link = run(
+            [sys.executable, str(LINT_GIT_PATH), "pull-request", "main", "develop", "--body", "Sync without issue link"],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        self.assertEqual(1, sync_no_link.returncode)
+
+        bad_target = run(
+            [sys.executable, str(LINT_GIT_PATH), "pull-request", "release/0.1.0", "develop", "--body", "Closes #3"],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        self.assertEqual(1, bad_target.returncode)
+
+
+class BranchLifecycleTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.lifecycle_rules = branch_lifecycle.LifecycleRules.from_file(ROOT / "gitflow.toml")
+
+    def make_pr(self, number: int, head: str, body: str, state: str = "CLOSED", merged: bool = True) -> dict:
+        return {
+            "number": number,
+            "headRefName": head,
+            "baseRefName": "develop",
+            "body": body,
+            "state": state,
+            "mergedAt": "2026-01-01T00:00:00Z" if merged else None,
+        }
+
+    def engine(self, gateway: InMemoryGitHubGateway) -> object:
+        return branch_lifecycle.BranchLifecycle(gateway, self.lifecycle_rules, dry_run=False)
+
+    def test_release_branch_deleted_only_after_its_issue_closes(self) -> None:
+        prs = [
+            self.make_pr(10, "feature/one", "Closes #1"),
+            self.make_pr(4, "release/0.1.0", "Closes #3", state="CLOSED", merged=True),
+        ]
+        gateway = InMemoryGitHubGateway(
+            {1: "CLOSED", 3: "OPEN"},
+            prs,
+            ["feature/one", "release/0.1.0"],
+        )
+        engine = self.engine(gateway)
+        engine.run_for_pr(10)
+        self.assertEqual(["feature/one"], gateway.deleted)
+        self.assertIn("release/0.1.0", gateway.branches)
+
+        gateway.issues[3] = "CLOSED"
+        engine.run_for_issue(3)
+        self.assertEqual(["feature/one", "release/0.1.0"], gateway.deleted)
+        self.assertEqual(set(), gateway.branches)
+
+    def test_unmerged_release_pr_close_does_not_close_issue_so_branch_stays(self) -> None:
+        prs = [self.make_pr(4, "release/0.1.0", "Closes #3", state="CLOSED", merged=False)]
+        gateway = InMemoryGitHubGateway({3: "OPEN"}, prs, ["release/0.1.0"])
+        engine = self.engine(gateway)
+        engine.run_for_pr(4)
+        self.assertEqual("OPEN", gateway.issues[3])
+        self.assertIn("release/0.1.0", gateway.branches)
+
+    def test_multi_issue_branch_waits_for_all_linked_issues(self) -> None:
+        prs = [self.make_pr(20, "feature/multi", "Closes #7\nCloses #8")]
+        gateway = InMemoryGitHubGateway({7: "CLOSED", 8: "OPEN"}, prs, ["feature/multi"])
+        engine = self.engine(gateway)
+        engine.run_for_issue(7)
+        self.assertIn("feature/multi", gateway.branches)
+
+        gateway.issues[8] = "CLOSED"
+        engine.run_for_issue(8)
+        self.assertIn("feature/multi", gateway.deleted)
+
+    def test_branch_kept_while_open_pr_or_unlinked(self) -> None:
+        prs = [
+            self.make_pr(30, "feature/open-pr", "Closes #30"),
+            self.make_pr(31, "feature/no-issue", "some description", state="CLOSED", merged=False),
+        ]
+        gateway = InMemoryGitHubGateway(
+            {30: "CLOSED", 31: "CLOSED"},
+            prs + [self.make_pr(32, "feature/open-pr", "Closes #30", state="OPEN", merged=False)],
+            ["feature/open-pr", "feature/no-issue", "support/1.x"],
+        )
+        engine = self.engine(gateway)
+        engine.run_for_issue(30)
+        engine.run_for_issue(31)
+        self.assertEqual([], gateway.deleted)
+
+    def test_branch_issue_number_pattern_and_dedup_comment(self) -> None:
+        prs = [self.make_pr(40, "feature/issue-55-login", "Ref #55", state="CLOSED", merged=False)]
+        gateway = InMemoryGitHubGateway({55: "CLOSED"}, prs, ["feature/issue-55-login"])
+        engine = self.engine(gateway)
+        engine.run_for_issue(55)
+        engine.run_for_issue(55)
+        self.assertEqual(1, gateway.deleted.count("feature/issue-55-login"))
+        self.assertEqual(1, len(gateway.comments))
+
+
+class BootstrapSettingsTest(unittest.TestCase):
+    def test_ruleset_fingerprint_changes_and_repo_settings_disables_auto_delete(self) -> None:
+        b = bootstrap_repo.Bootstrapper(auto=True, dry_run=False)
+        fp1 = b.ruleset_fingerprint()
+        self.assertEqual(64, len(fp1))
+
+        calls: list[tuple[str, ...]] = []
+
+        def fake_gh(*args: str, env: object = None, input_text: str | None = None) -> CompletedProcess[str]:
+            calls.append(args)
+            if "--jq" in args:
+                return CompletedProcess(args, 0, "true\n", "")
+            return CompletedProcess(args, 0, "", "")
+
+        b.gh = fake_gh  # type: ignore[method-assign]
+        b.step_repo_settings()
+        self.assertTrue(b.done.get("repo_settings"))
+        self.assertTrue(any("-X" in c and "PATCH" in c for c in calls))
+
+
+if __name__ == "__main__":
+    unittest.main()

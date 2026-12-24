@@ -10,6 +10,7 @@ Subcommands:
     commits [RANGE] [--branch NAME]     check commit messages (default range: <base>..HEAD)
     message FILE                        check a single commit message file (commit-msg hook)
     base [--branch NAME]                check the branch is based on the right branch
+    deletion NAME                       check whether branch may be deleted manually
     check [--branch NAME] [--range R]   branch + base + commits for the current branch
     pull-request HEAD BASE [--body TEXT | --body-file FILE]
                                         everything CI checks for a pull request
@@ -74,6 +75,20 @@ class BranchRules:
 
     def is_protected(self, name: str) -> bool:
         return name in self.rules.get("branches", {}).get("protected", [])
+
+    def is_short_lived(self, name: str) -> bool:
+        rule = self.branch_type(name)
+        return bool(rule and rule.get("short_lived"))
+
+    def check_deletion(self, name: str) -> list[str]:
+        if self.is_protected(name):
+            return [f'protected branch "{name}" can never be deleted']
+        if self.is_short_lived(name):
+            return [
+                f'short-lived branch "{name}" cannot be deleted manually: close its linked '
+                "issue and GitHub Actions deletes it automatically"
+            ]
+        return []
 
     def check_branch(self, name: str, allow_protected: bool = False) -> list[str]:
         if self.is_protected(name):
@@ -252,6 +267,9 @@ class Linter:
         name = args.branch or self.git.current_branch()
         return self.report(self.branches.check_base(self.git, name))
 
+    def deletion(self, args: argparse.Namespace) -> int:
+        return self.report(self.branches.check_deletion(args.name))
+
     def message(self, args: argparse.Namespace) -> int:
         text = Path(args.path).read_text(encoding="utf-8")
         return self.report(self.commits.check_message(text))
@@ -278,9 +296,17 @@ class Linter:
         return self.report(errors)
 
     def pull_request(self, args: argparse.Namespace) -> int:
-        errors = self.branches.check_branch(args.head)
-        errors += self.branches.check_target(args.head, args.base)
+        sync_pairs = {
+            (item["head"], item["base"])
+            for item in self.branches.rules.get("pull_request", {}).get("sync_prs", [])
+        }
+        is_sync = (args.head, args.base) in sync_pairs and self.branches.is_protected(args.head)
         body = Path(args.body_file).read_text(encoding="utf-8") if args.body_file else (args.body or "")
+        errors = self.commits.check_issue_link(body)
+        if is_sync:
+            return self.report(errors)
+        errors += self.branches.check_branch(args.head)
+        errors += self.branches.check_target(args.head, args.base)
         errors += self.commits.check_issue_link(body)
         rev_range = args.range or f"origin/{args.base}..HEAD"
         errors += self.commits.check_range(self.git, rev_range)
@@ -309,6 +335,10 @@ class Cli:
         p = sub.add_parser("base", help="check current branch is based on its Git Flow base")
         p.add_argument("--branch")
         p.set_defaults(method="base")
+
+        p = sub.add_parser("deletion", help="exit 0 only if branch may be deleted manually")
+        p.add_argument("name")
+        p.set_defaults(method="deletion")
 
         p = sub.add_parser("commits", help="check commit messages in a range")
         p.add_argument("range", nargs="?")

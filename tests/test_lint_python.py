@@ -13,7 +13,6 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 LINTER_PATH = ROOT / ".githooks" / "lib" / "lint_python.py"
 BOOTSTRAP_PATH = ROOT / ".github" / "scripts" / "bootstrap_repo.py"
-PRE_PUSH_PATH = ROOT / ".githooks" / "pre-push"
 
 
 class LinterLoader:
@@ -156,25 +155,6 @@ class LintPythonTest(unittest.TestCase):
             run(["git", "add", "adapters.py"], cwd=root, check=True)
             rc = lint_python.PythonRulesEngine(lint_python.PythonRulesConfig(), root=root).run_cli([], True)
             self.assertEqual(0, rc)
-
-    def test_pre_push_skips_remote_branch_deletion(self) -> None:
-        zeros = "0" * 40
-        sha = "1" * 40
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
-            deletion = f"delete {zeros} refs/heads/legacy_old_branch {sha}\n"
-            rc = run(["sh", str(PRE_PUSH_PATH)], cwd=root, input=deletion, text=True, capture_output=True)
-            self.assertEqual(0, rc.returncode, rc.stderr)
-
-            sha256_zeros = "0" * 64
-            deletion256 = f"delete {sha256_zeros} refs/heads/legacy_old_branch {sha}\n"
-            rc = run(["sh", str(PRE_PUSH_PATH)], cwd=root, input=deletion256, text=True, capture_output=True)
-            self.assertEqual(0, rc.returncode, rc.stderr)
-
-            push = f"push {sha} refs/heads/legacy_old_branch {zeros}\n"
-            rc = run(["sh", str(PRE_PUSH_PATH)], cwd=root, input=push, text=True, capture_output=True)
-            self.assertNotEqual(0, rc.returncode)
 
 
 class BootstrapTokenTest(unittest.TestCase):

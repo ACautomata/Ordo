@@ -17,6 +17,7 @@ the process environment or a gitignored `.env` file at the repo root.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -34,7 +35,7 @@ LABEL_SPECS = [
     ("ready-for-agent", "0e8a16", "Fully specified, ready for an AFK agent"),
     ("ready-for-human", "1d76db", "Requires human implementation"),
     ("wontfix", "ffffff", "Will not be actioned"),
-    ("pr-agent:clean", "0e8a16", "PR-Agent found no issues on the latest commit"),
+    ("pr-agent:clean", "0e8a16", "PR-Agent and deep review passed on the latest clean verdict"),
 ]
 
 PLUGINS = [
@@ -220,8 +221,42 @@ class Bootstrapper:
             return False
         return all(data.get(key) == spec.get(key) for key in RULESET_COMPARE_KEYS if key in spec)
 
+    def ruleset_fingerprint(self) -> str:
+        parts = [
+            f"{path.name}:{path.read_text(encoding='utf-8')}"
+            for path in sorted(RULESET_DIR.glob("*.json"))
+        ]
+        return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+
+    def step_repo_settings(self) -> None:
+        if self.done.get("repo_settings"):
+            return
+        env = self.admin_env()
+        current = self.gh("api", "repos/{owner}/{repo}", "--jq", ".delete_branch_on_merge", env=env)
+        if current.returncode != 0:
+            self.warnings.append(
+                "could not read repository merge settings (token needs Administration access); "
+                "ensure `delete_branch_on_merge` is false so branches are deleted only by issue lifecycle"
+            )
+            return
+        if current.stdout.strip() == "false":
+            self.done["repo_settings"] = True
+            return
+        if self.dry_run:
+            self.actions.append("would disable delete_branch_on_merge")
+            return
+        updated = self.gh(
+            "api", "-X", "PATCH", "repos/{owner}/{repo}", "-f", "delete_branch_on_merge=false", env=env
+        )
+        if updated.returncode == 0:
+            self.done["repo_settings"] = True
+            self.actions.append("disabled automatic head-branch deletion on merge (issue lifecycle manages it)")
+        else:
+            self.warnings.append(f"could not update delete_branch_on_merge: {updated.stderr.strip()}")
+
     def step_rulesets(self) -> None:
-        if self.done.get("rulesets") or not RULESET_DIR.is_dir():
+        fingerprint = self.ruleset_fingerprint()
+        if self.done.get("rulesets_hash") == fingerprint or not RULESET_DIR.is_dir():
             return
         env = self.admin_env()
         listed = self.gh("api", "repos/{owner}/{repo}/rulesets", env=env)
@@ -265,6 +300,7 @@ class Bootstrapper:
                     self.warnings.append(f"could not update ruleset {name}: {updated.stderr.strip()}")
         if ok and not self.dry_run:
             self.done["rulesets"] = True
+            self.done["rulesets_hash"] = fingerprint
 
     def step_secrets(self) -> None:
         if self.done.get("secrets"):
@@ -341,6 +377,7 @@ class Bootstrapper:
     def execute(self) -> int:
         self.step_hooks()
         self.step_develop()
+        self.step_repo_settings()
         self.step_labels()
         self.step_rulesets()
         self.step_secrets()
