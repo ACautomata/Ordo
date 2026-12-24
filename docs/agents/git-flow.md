@@ -83,7 +83,7 @@ Issue 本身只做**关闭**（保留可追溯记录，不做物理删除）；�
 
 仓库需配置 Actions secret `ANTHROPIC_API_KEY`（BigModel / 智谱 API key）。[工作流](../../.github/workflows/ai-review.yml) 使用默认分支上的脚本与 [审查策略](../../REVIEW.md)。更新这些文件后，需随发布进入默认分支才会生效。只处理本仓库、非草稿、由用户触发的开放 PR。审查任务从 Git 对象读取变更，不检出或运行 PR 代码。
 
-| 阶段 | 范围与行为 |
+| 审查轮次（按成功发布的不同 head 计数） | 范围与行为 |
 | --- | --- |
 | 第 1、2 轮 | 从目标分支与 PR 的共同祖先审到当前 head |
 | 第 3 轮起 | 从上次发布审查的 head 审到当前 head。若强推后历史不连续，回退到完整 PR 并在摘要标明原因 |
@@ -130,5 +130,3 @@ python3 .github/scripts/bootstrap_repo.py --dry-run  # 预览
 ## Python 提交前检查
 
 `pre-commit` 除分支名外，还会运行 `python3 .githooks/lib/lint_python.py --staged` 检查暂存区 `.py` 文件的 Python OOP/组合规则（参数与覆盖范围说明见 `python-rules.toml` 头部注释，规则码见 `lint_python.py` docstring）。CI 的 `git-flow` 检查同时跑全量 `lint_python.py` 与 `python3 -m unittest discover -s tests`。
-
-审查轮次按同一周期内已成功发布结果的不同提交计算。
