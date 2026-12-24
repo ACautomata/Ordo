@@ -118,6 +118,17 @@ class LintPythonTest(unittest.TestCase):
             rc = lint_python.PythonRulesEngine(lint_python.PythonRulesConfig(), root=root).run_cli([], True)
             self.assertEqual(0, rc)
 
+    def test_staged_lint_rejects_staged_blob_even_when_worktree_is_clean(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+            (root / "a.py").write_text("def bad():\n    pass\n", encoding="utf-8")
+            run(["git", "add", "a.py"], cwd=root, check=True)
+            (root / "a.py").write_text("class Clean:\n    pass\n", encoding="utf-8")
+            engine = lint_python.PythonRulesEngine(lint_python.PythonRulesConfig(), root=root)
+            self.assertEqual(1, engine.run_cli([], True))
+            self.assertEqual(0, engine.run_cli([], False))
+
     def test_staged_py501_only_checks_staged_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
