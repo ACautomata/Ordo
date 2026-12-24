@@ -25,4 +25,4 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          python3 scripts/close_linked_issues.py --body "$PR_BODY" --pr "$PR_NUMBER"
+          python3 .github/scripts/close_linked_issues.py --body "$PR_BODY" --pr "$PR_NUMBER"
