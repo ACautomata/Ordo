@@ -147,6 +147,7 @@ class LintPythonTest(unittest.TestCase):
                 encoding="utf-8",
             )
             run(["git", "add", "ports.py"], cwd=root, check=True)
+            run(["git", "-c", "commit.gpgsign=false", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "ports"], cwd=root, check=True)
             (root / "ports.py").write_text("from typing import Protocol\n", encoding="utf-8")
             (root / "adapters.py").write_text(
                 "from ports import Repo\nclass SqlRepo(Repo):\n    def get(self) -> int:\n        return 1\n",

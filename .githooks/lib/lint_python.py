@@ -506,10 +506,10 @@ class PythonRulesEngine:
     def read_index_blobs(self, specs: list[str]) -> dict[str, str]:
         if not specs:
             return {}
-        payload = "".join(f"{spec}\n" for spec in specs).encode("utf-8")
+        payload = "\0".join(specs).encode("utf-8") + b"\0"
         try:
             result = run(
-                ["git", "cat-file", "--batch"],
+                ["git", "cat-file", "--batch", "-z"],
                 cwd=self.root,
                 input=payload,
                 capture_output=True,
