@@ -35,7 +35,8 @@ LABEL_SPECS = [
     ("ready-for-agent", "0e8a16", "Fully specified, ready for an AFK agent"),
     ("ready-for-human", "1d76db", "Requires human implementation"),
     ("wontfix", "ffffff", "Will not be actioned"),
-    ("pr-agent:clean", "0e8a16", "PR-Agent and deep review passed on the latest clean verdict"),
+    ("pr-agent:clean", "0e8a16", "Both reviewers cleared this revision"),
+    ("review:rethink", "d93f0b", "AI review paused for reconsideration"),
 ]
 
 PLUGINS = [
@@ -194,7 +195,7 @@ class Bootstrapper:
             return
         existing = {item["name"] for item in json.loads(listed.stdout or "[]")}
         colors = {label: (color, desc) for label, color, desc in LABEL_SPECS}
-        wanted = list(dict.fromkeys([*self.triage_labels(), "pr-agent:clean"]))
+        wanted = list(dict.fromkeys([*self.triage_labels(), "pr-agent:clean", "review:rethink"]))
         missing = [label for label in wanted if label not in existing]
         if not missing:
             self.done["labels"] = True

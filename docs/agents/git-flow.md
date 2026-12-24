@@ -81,7 +81,21 @@ Issue 本身只做**关闭**（保留可追溯记录，不做物理删除）；�
 
 ## AI 检查
 
-行为见 `.github/workflows/ai-review.yml`；仓库需配置 Actions secret `ANTHROPIC_API_KEY`（BigModel / 智谱 API key）。
+仓库需配置 Actions secret `ANTHROPIC_API_KEY`（BigModel / 智谱 API key）。[工作流](../../.github/workflows/ai-review.yml) 使用默认分支上的脚本与 [审查策略](../../REVIEW.md)。更新这些文件后，需随发布进入默认分支才会生效。只处理本仓库、非草稿、由用户触发的开放 PR。审查任务从 Git 对象读取变更，不检出或运行 PR 代码。
+
+| 阶段 | 范围与行为 |
+| --- | --- |
+| 第 1、2 轮 | 从目标分支与 PR 的共同祖先审到当前 head |
+| 第 3 轮起 | 从上次发布审查的 head 审到当前 head。若强推后历史不连续，回退到完整 PR 并在摘要标明原因 |
+| 第 3 轮或之后仍有阻塞问题 | 添加 `review:rethink`，请作者重新考虑方案。暂停期间推送不触发模型，仅有建议不会暂停 |
+| 新周期 | 在暂停的 PR 下单独评论 `/review restart`，由作者或有写权限的维护者发起。对最新 head 重新执行第 1 轮，保留发现历史 |
+
+每轮先运行 PR-Agent。它通过固定镜像里的模型接口读取指定 patch，生成审查结果和 PR 描述中的独立段落。快审无阻塞时，同一份 patch 再交给只读的 Claude Code Action。两者均返回结构化结果，只有发布步骤会写审查反馈。即使上一轮通过，新 head 也会按此顺序复审。
+
+- 同一根因合并到一个编号，作者应排查并修复 PR 中的所有实例。遗漏的旧问题保持开放，明确验证全部修复后才能解决。已解决的问题有新回归证据时沿用原编号。
+- 有写权限的维护者可以单独评论 `/review dismiss F001` 驳回误报（替换为实际编号）。驳回不会伪造审查通过的结论。
+- 两次审查都明确通过且没有遗留阻塞时，当前 head 才会获得 `pr-agent:clean`。以机器人摘要中的提交范围为准。不要编辑或删除这条评论，其中保存了轮次和发现记录。
+- 每个周期内，同一 head 成功发布一次只计一轮。取消、结果不完整或发布前失败时可重跑。摘要已写入但标签更新失败时，重跑只同步标签。遇到损坏的状态会停止，避免错误标记通过。
 
 ## 初始化新仓库
 
@@ -90,7 +104,7 @@ Issue 本身只做**关闭**（保留可追溯记录，不做物理删除）；�
 - 启用本地 hooks（`core.hooksPath = .githooks`）；
 - 创建并推送 `develop` 分支（若远端不存在）；
 - 关闭仓库的 `delete_branch_on_merge`（分支删除统一交给 issue 生命周期）；
-- 创建缺失的 triage 标签与 `pr-agent:clean` 标签；
+- 创建缺失的 triage 标签与 `pr-agent:clean`、`review:rethink` 标签；
 - 应用 `.github/rulesets/*.json`；
 - 写入缺失的 Actions secret `ANTHROPIC_API_KEY`（读取环境变量或根目录 gitignored `.env`）；
 - 安装缺失的 Claude 插件（`mattpocock-skills`、`pstack`）。
