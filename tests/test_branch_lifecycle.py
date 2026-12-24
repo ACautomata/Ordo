@@ -465,6 +465,15 @@ class BranchLifecycleTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             gateway.list_remote_branches()
 
+    def test_unreadable_branch_tip_aborts_without_deleting_branch(self) -> None:
+        prs = [self.make_pr(117, "feature/notip", "Closes #117")]
+        gateway = InMemoryGitHubGateway({117: "CLOSED"}, prs, ["feature/notip"])
+        gateway.tips["feature/notip"] = None  # type: ignore[assignment]
+        with self.assertRaises(SystemExit):
+            self.engine(gateway).run_sweep()
+        self.assertIn("feature/notip", gateway.branches)
+        self.assertEqual([], gateway.deleted)
+
     def test_restore_fallback_ignores_fork_prs(self) -> None:
         fork_pr = self.make_pr(105, "feature/forked", "Closes #105", state="CLOSED", merged=False)
         fork_pr["isCrossRepository"] = True

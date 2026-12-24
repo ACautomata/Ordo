@@ -400,6 +400,8 @@ class BranchLifecycle:
         target_sha = expected_sha if expected_sha is not None else (
             self.tip_of(branch) if non_open else None
         )
+        if check_tip and non_open and not target_sha:
+            raise SystemExit(f"cannot read tip of branch {branch}, aborting before any branch deletion")
         for pr in candidates:
             if check_tip and pr.get("state") != "OPEN" and (not target_sha or pr.get("headRefOid") != target_sha):
                 continue
