@@ -57,7 +57,13 @@ class InMemoryGitHubGateway:
         return [dict(p) for p in self.prs if p["state"] == "OPEN"]
 
     def open_pr_numbers_for_head(self, branch: str, open_prs: list[dict]) -> list[int]:
-        return [int(p["number"]) for p in open_prs if p.get("headRefName") == branch]
+        return [
+            int(p["number"]) for p in open_prs
+            if p.get("headRefName") == branch and not p.get("isCrossRepository", False)
+        ]
+
+    def prs_for_head(self, branch: str, limit: int = 100) -> list[dict]:
+        return [dict(p) for p in self.prs if p.get("headRefName") == branch][:limit]
 
     def issue_state(self, number: int) -> str | None:
         return self.issues.get(number)
@@ -334,10 +340,10 @@ class BranchLifecycleTest(unittest.TestCase):
         prs = [self.make_pr(90, "feature/done", "Closes #90")]
         gateway = InMemoryGitHubGateway({90: "CLOSED"}, prs, ["feature/done"])
 
-        def raise_outage() -> list[dict]:
-            raise SystemExit("cannot list open PRs, aborting before any branch deletion: simulated outage")
+        def raise_outage(branch: str, limit: int = 100) -> list[dict]:
+            raise SystemExit("cannot list PRs for branch, aborting: simulated outage")
 
-        gateway.open_prs = raise_outage  # type: ignore[method-assign]
+        gateway.prs_for_head = raise_outage  # type: ignore[method-assign]
         engine = self.engine(gateway)
         with self.assertRaises(SystemExit):
             engine.run_for_issue(90)
@@ -357,6 +363,54 @@ class BranchLifecycleTest(unittest.TestCase):
             gateway.open_prs()
         with self.assertRaises(SystemExit):
             gateway.closed_prs()
+        with self.assertRaises(SystemExit):
+            gateway.prs_for_head("feature/x")
+
+    def test_issue_state_rejects_non_state_output(self) -> None:
+        gateway = branch_lifecycle.GitHubGateway(ROOT, "owner/repo")
+        gateway.gh = lambda *args: CompletedProcess(args, 0, "ok\n", "")
+        self.assertIsNone(gateway.issue_state(1))
+
+        prs = [self.make_pr(111, "feature/weird", "Closes #111")]
+        weird_gw = InMemoryGitHubGateway({111: "UNKNOWN_OUTPUT"}, prs, ["feature/weird"])
+        self.engine(weird_gw).run_sweep()
+        self.assertIn("feature/weird", weird_gw.branches)
+        self.assertEqual([], weird_gw.deleted)
+
+    def test_fork_open_pr_does_not_occupysame_named_local_branch(self) -> None:
+        merged = self.make_pr(112, "feature/local", "Closes #112")
+        fork_open = self.make_pr(113, "feature/local", "Closes #113", state="OPEN", merged=False)
+        fork_open["isCrossRepository"] = True
+        gateway = InMemoryGitHubGateway({112: "CLOSED", 113: "OPEN"}, [merged, fork_open], ["feature/local"])
+        self.engine(gateway).run_sweep()
+        self.assertEqual(["feature/local"], gateway.deleted)
+
+    def test_close_issue_failure_sets_failed_closes_for_nonzero_exit(self) -> None:
+        pr = self.make_pr(114, "feature/failclose", "Closes #114")
+        gateway = InMemoryGitHubGateway({114: "OPEN"}, [pr], ["feature/failclose"])
+        gateway.close_issue = lambda number, comment: False  # type: ignore[method-assign]
+        lifecycle = self.engine(gateway)
+        lifecycle.run_for_pr(114)
+        self.assertEqual([114], lifecycle.failed_closes)
+        self.assertIn("feature/failclose", gateway.branches)
+
+    def test_unmerged_pr_close_event_keeps_other_branch_with_open_pr_alive(self) -> None:
+        pr_shared = self.make_pr(115, "feature/shared", "Closes #115")
+        pr_other = self.make_pr(116, "feature/other", "Closes #115", state="OPEN", merged=False)
+        gateway = InMemoryGitHubGateway({115: "CLOSED"}, [pr_shared, pr_other], ["feature/shared", "feature/other"])
+        engine = self.engine(gateway)
+        engine.run_for_issue(115)
+        self.assertNotIn("feature/shared", gateway.branches)
+        self.assertIn("feature/other", gateway.branches)
+
+        pr_shared["state"] = "CLOSED"
+        pr_other["state"] = "CLOSED"
+        gateway.prs = [p for p in gateway.prs if p["number"] != 116]
+        closed_other = dict(pr_other, number=117, state="CLOSED", mergedAt=None)
+        gateway.prs.append(closed_other)
+        gateway.issues[115] = "CLOSED"
+        engine.run_for_pr(117)
+        self.assertNotIn("feature/other", gateway.branches)
 
     def test_reused_branch_name_with_new_tip_is_not_linked_to_old_closed_pr(self) -> None:
         prs = [self.make_pr(100, "feature/login", "Closes #100")]
@@ -529,9 +583,7 @@ class BootstrapSettingsTest(unittest.TestCase):
             calls.clear()
             b.step_repo_settings()
             self.assertFalse(any("PATCH" in c for c in calls))
-            calls.clear()
-            b.step_repo_settings()
-            self.assertEqual([], calls)
+            self.assertTrue(any("--jq" in c for c in calls))
 
     def test_step_repo_settings_records_warning_on_failure(self) -> None:
         with mock.patch.object(bootstrap_repo.Bootstrapper, "load_state", return_value={}):

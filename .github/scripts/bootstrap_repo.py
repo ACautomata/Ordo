@@ -244,8 +244,6 @@ class Bootstrapper:
         return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
     def step_repo_settings(self) -> None:
-        if self.done.get("repo_settings"):
-            return
         env = self.admin_env()
         current = self.gh("api", "repos/{owner}/{repo}", "--jq", ".delete_branch_on_merge", env=env)
         if current.returncode != 0:

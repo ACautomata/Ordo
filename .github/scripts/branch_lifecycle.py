@@ -205,14 +205,34 @@ class GitHubGateway:
             raise SystemExit("unexpected non-list open PR response from GitHub, aborting")
         return data
 
+    def prs_for_head(self, branch: str, limit: int = 100) -> list[dict]:
+        result = self.gh(
+            "pr", "list", "--repo", self.repo_name(), "--head", branch, "--state", "all",
+            "--limit", str(limit),
+            "--json", "number,state,mergedAt,headRefName,headRefOid,baseRefName,body,isCrossRepository",
+        )
+        if result.returncode != 0:
+            raise SystemExit(f"cannot list PRs for branch {branch}, aborting: {result.stderr.strip()}")
+        try:
+            data = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise SystemExit(f"invalid PR list JSON for branch {branch}, aborting: {exc}") from exc
+        if not isinstance(data, list):
+            raise SystemExit(f"unexpected non-list PR list for branch {branch}, aborting")
+        return data
+
     def open_pr_numbers_for_head(self, branch: str, open_prs: list[dict]) -> list[int]:
-        return [int(p["number"]) for p in open_prs if p.get("headRefName") == branch]
+        return [
+            int(p["number"]) for p in open_prs
+            if p.get("headRefName") == branch and not p.get("isCrossRepository", False)
+        ]
 
     def issue_state(self, number: int) -> str | None:
         result = self.gh("issue", "view", str(number), "--repo", self.repo_name(), "--json", "state", "--jq", ".state")
         if result.returncode != 0:
             return None
-        return result.stdout.strip()
+        state = result.stdout.strip()
+        return state if state in ("OPEN", "CLOSED") else None
 
     def close_issue(self, number: int, comment: str) -> bool:
         result = self.gh("issue", "close", str(number), "--repo", self.repo_name(), "--comment", comment)
@@ -274,10 +294,24 @@ class BranchLifecycle:
         self.report = LifecycleReport()
         self.issue_states: dict[int, str | None] = {}
         self.branch_tips: dict[str, str | None] = {}
+        self.head_prs: dict[str, list[dict]] = {}
+        self.failed_closes: list[int] = []
 
     def reset_cache(self) -> None:
         self.issue_states = {}
         self.branch_tips = {}
+        self.head_prs = {}
+
+    def prs_of_head(self, branch: str) -> list[dict]:
+        if branch not in self.head_prs:
+            self.head_prs[branch] = self.gateway.prs_for_head(branch)
+        return self.head_prs[branch]
+
+    def local_open_numbers(self, branch: str) -> list[int]:
+        return [
+            int(p["number"]) for p in self.prs_of_head(branch)
+            if p.get("state") == "OPEN" and self.is_local_pr(p)
+        ]
 
     def state_of(self, number: int) -> str | None:
         if number not in self.issue_states:
@@ -315,6 +349,8 @@ class BranchLifecycle:
                 self.report.closed_issues.append(number)
             print(f"closed issue #{number}")
             return True
+        if number not in self.failed_closes:
+            self.failed_closes.append(number)
         return False
 
     def close_linked_issues(self, pr: dict) -> set[int]:
@@ -348,11 +384,11 @@ class BranchLifecycle:
                 self.close_issue_number(number, comment)
 
     def issues_for_branch(
-        self, branch: str, prs: list[dict], check_tip: bool = True, expected_sha: str | None = None
+        self, branch: str, check_tip: bool = True, expected_sha: str | None = None
     ) -> set[int]:
         numbers = set(self.finder.from_branch(branch))
         candidates = [
-            pr for pr in prs
+            pr for pr in self.prs_of_head(branch)
             if pr.get("headRefName") == branch and self.is_local_pr(pr)
         ]
         non_open = [pr for pr in candidates if pr.get("state") != "OPEN"]
@@ -365,18 +401,18 @@ class BranchLifecycle:
             numbers |= self.local_issue_numbers(self.finder.from_body(pr.get("body") or ""))
         return numbers
 
-    def cleanup_branch(self, branch: str, prs: list[dict], open_prs: list[dict]) -> None:
+    def cleanup_branch(self, branch: str) -> None:
         if not self.rules.is_short_lived(branch):
             print(f"skip branch {branch}: not a short-lived branch")
             return
         if not self.gateway.branch_exists(branch):
             print(f"skip branch {branch}: already deleted")
             return
-        open_numbers = self.gateway.open_pr_numbers_for_head(branch, open_prs)
+        open_numbers = self.local_open_numbers(branch)
         if open_numbers:
             print(f"keep branch {branch}: still used by open PR(s) {open_numbers}")
             return
-        linked = self.issues_for_branch(branch, prs)
+        linked = self.issues_for_branch(branch)
         if not linked:
             print(f"keep branch {branch}: no linked issue found")
             return
@@ -421,16 +457,15 @@ class BranchLifecycle:
             print(f"PR #{pr_number} is {pr.get('state')}; lifecycle cleanup runs on closed or merged PRs")
             return self.report
         focus_issues = self.close_linked_issues(pr)
-        open_prs = self.gateway.open_prs()
-        prs = self.all_prs(open_prs, [p for p in self.gateway.closed_prs() if p.get("number") != pr_number] + [pr])
-        candidates = {pr["headRefName"]} if self.rules.is_short_lived(pr.get("headRefName") or "") else set()
+        head = pr.get("headRefName") or ""
+        if self.rules.is_short_lived(head):
+            self.cleanup_branch(head)
         if focus_issues:
-            for p in prs:
-                branch = p.get("headRefName") or ""
-                if self.rules.is_short_lived(branch) and self.issues_for_branch(branch, prs) & focus_issues:
-                    candidates.add(branch)
-        for branch in sorted(candidates):
-            self.cleanup_branch(branch, prs, open_prs)
+            for branch in self.gateway.list_remote_branches():
+                if branch == head or not self.rules.is_short_lived(branch):
+                    continue
+                if self.issues_for_branch(branch) & focus_issues:
+                    self.cleanup_branch(branch)
         return self.report
 
     def run_for_issue(self, issue_number: int) -> LifecycleReport:
@@ -443,24 +478,13 @@ class BranchLifecycle:
     def run_sweep(self, focus: set[int] | None = None, _fresh: bool = True) -> LifecycleReport:
         if _fresh:
             self.reset_cache()
-        open_prs = self.gateway.open_prs()
-        non_open_prs = self.gateway.closed_prs()
         remote_branches = self.gateway.list_remote_branches()
-        self.close_merged_pr_issues(non_open_prs, remote_branches)
-        prs = self.all_prs(open_prs, non_open_prs)
-        candidates = {
-            branch for branch in remote_branches if self.rules.is_short_lived(branch)
-        }
-        for p in prs:
-            branch = p.get("headRefName") or ""
-            if self.rules.is_short_lived(branch) and (focus is None or self.issues_for_branch(branch, prs) & focus):
-                candidates.add(branch)
+        self.close_merged_pr_issues(self.gateway.closed_prs(), remote_branches)
+        candidates = [branch for branch in remote_branches if self.rules.is_short_lived(branch)]
         for branch in sorted(candidates):
-            if focus is not None:
-                linked = self.issues_for_branch(branch, prs)
-                if not (linked & focus):
-                    continue
-            self.cleanup_branch(branch, prs, open_prs)
+            if focus is not None and not (self.issues_for_branch(branch) & focus):
+                continue
+            self.cleanup_branch(branch)
         return self.report
 
     def run_for_deleted_ref(self, branch: str) -> LifecycleReport:
@@ -468,10 +492,13 @@ class BranchLifecycle:
         if not self.rules.is_short_lived(branch):
             print(f"deleted ref {branch} is not a short-lived branch; ignoring")
             return self.report
-        open_prs = self.gateway.open_prs()
-        prs = self.all_prs(open_prs, self.gateway.closed_prs())
-        open_numbers = self.gateway.open_pr_numbers_for_head(branch, open_prs)
-        sha = next((p.get("headRefOid") for p in open_prs if open_numbers and p.get("number") == open_numbers[0]), None)
+        prs = self.prs_of_head(branch)
+        local_open = sorted(
+            (p for p in prs if p.get("state") == "OPEN" and self.is_local_pr(p)),
+            key=lambda p: int(p.get("number") or 0),
+            reverse=True,
+        )
+        sha = next((p.get("headRefOid") for p in local_open if p.get("headRefOid")), None)
         if not sha:
             local_prs = sorted(
                 (
@@ -482,7 +509,7 @@ class BranchLifecycle:
                 reverse=True,
             )
             sha = next((p.get("headRefOid") for p in local_prs), None)
-        linked = self.issues_for_branch(branch, prs, check_tip=bool(sha), expected_sha=sha)
+        linked = self.issues_for_branch(branch, check_tip=bool(sha), expected_sha=sha)
         if any(self.state_of(n) is None for n in linked):
             unknown = [n for n in sorted(linked) if self.state_of(n) is None]
             print(f"warning: issue state unknown for {unknown} on deleted branch {branch}; skipping restore", file=sys.stderr)
@@ -536,7 +563,7 @@ class Cli:
             lifecycle.run_for_deleted_ref(args.deleted_ref)
         else:
             lifecycle.run_sweep()
-        return 0
+        return 1 if lifecycle.failed_closes else 0
 
 
 def main(argv: list[str] | None = None) -> int:
