@@ -187,7 +187,10 @@ class Bootstrapper:
         env = self.admin_env()
         listed = self.gh("label", "list", "--limit", "200", "--json", "name", env=env)
         if listed.returncode != 0:
-            self.warnings.append(f"could not list labels: {listed.stderr.strip()}")
+            self.warnings.append(
+                f"could not list labels: {listed.stderr.strip()} "
+                "(token needs Issues/Labels write access; set GH_ADMIN_TOKEN in .env if `gh auth token` lacks permission)"
+            )
             return
         existing = {item["name"] for item in json.loads(listed.stdout or "[]")}
         colors = {label: (color, desc) for label, color, desc in LABEL_SPECS}
@@ -320,7 +323,10 @@ class Bootstrapper:
         env = self.admin_env()
         listed = self.gh("secret", "list", "--app", "actions", "--json", "name", env=env)
         if listed.returncode != 0:
-            self.warnings.append(f"could not list Actions secrets: {listed.stderr.strip()}")
+            self.warnings.append(
+                f"could not list Actions secrets: {listed.stderr.strip()} "
+                "(token needs Secrets access; set GH_ADMIN_TOKEN in .env if `gh auth token` lacks permission)"
+            )
             return
         existing = {item["name"] for item in json.loads(listed.stdout or "[]")}
         if "ANTHROPIC_API_KEY" in existing:

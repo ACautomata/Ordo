@@ -127,7 +127,7 @@ class LintPythonTest(unittest.TestCase):
             (legacy / "old.py").write_text("class Old:\n    pass\n", encoding="utf-8")
             (root / "clean.py").write_text("class Clean:\n    pass\n", encoding="utf-8")
             run(["git", "add", "."], cwd=root, check=True)
-            run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], cwd=root, check=True)
+            run(["git", "-c", "commit.gpgsign=false", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], cwd=root, check=True)
 
             (root / "clean.py").write_text("class CleanTwo:\n    pass\n", encoding="utf-8")
             run(["git", "add", "clean.py"], cwd=root, check=True)
@@ -173,6 +173,7 @@ class BootstrapTokenTest(unittest.TestCase):
         with (
             mock.patch.dict(os.environ, {"GH_ADMIN_TOKEN": "tok123", "ANTHROPIC_API_KEY": "sk-test"}, clear=False),
             mock.patch.object(bootstrap_repo, "ENV_FILE", Path("/nonexistent/.env")),
+            mock.patch.object(bootstrap_repo.Bootstrapper, "load_state", return_value={}),
         ):
             b = bootstrap_repo.Bootstrapper(auto=True, dry_run=False)
             b.gh = fake_gh  # type: ignore[method-assign]
