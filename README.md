@@ -47,7 +47,7 @@
 
 配置仓库 Actions secret `ANTHROPIC_API_KEY` 后，PR-Agent 先快审并更新 PR 描述，快审没有阻塞问题时再由 Claude Code Action 深审。两者共用一条持续更新的 PR 评论。前两轮审查完整 PR，第三轮起只审增量。第三轮或之后仍有阻塞问题时，工作流会暂停并请作者重新考虑方案。调整后，作者或维护者可评论 `/review restart` 重新开始。
 
-会话中创建 PR 时内置的 review autofix 会启动并专门监听该 PR：背景 hook 阻塞等待 AI 审查结果，有了结果返回给会话；返回结果的 hook 消息直接附带批判性接受规则——先对照代码/测试/issue 验证，真有问题修复并推送，误报用 `make review-dismiss` 说明原因驳回，review 线程回复后 resolve；未处理完就结束会话时 Stop hook 会再提醒一次。监听状态保存在 worktree 的 git 目录中，Claude Code 重启后仍会自动恢复。详见 [Review autofix](docs/agents/git-flow.md#review-autofix)。
+会话中创建 PR 时，review autofix hooks 会专门监听该 PR，阻塞等待 AI 审查结果并返回给会话，由 hook 消息直接给出处理规则；状态持久化，Claude Code 重启后自动恢复。详见 [Review autofix](docs/agents/git-flow.md#review-autofix)。
 
 ## 校验规则
 
