@@ -14,7 +14,7 @@ AUTOFIX = $(PYTHON) .github/review_autofix.py
 	bootstrap bootstrap-dry-run bootstrap-auto \
 	lifecycle-pr lifecycle-issue lifecycle-deleted-ref lifecycle-sweep \
 	review-prepare review-gate review-publish \
-	review-autofix-tool review-autofix-session review-autofix-watch \
+	review-autofix-tool review-autofix-session review-autofix-watch review-autofix-stop \
 	review-watch review-unwatch review-wait review-threads \
 	review-resolve review-dismiss review-restart
 
@@ -44,6 +44,7 @@ help:
 	@echo "review-autofix-tool    - review autofix: PostToolUse hook (activate watch and listen)"
 	@echo "review-autofix-session - review autofix: SessionStart hook (report active watch)"
 	@echo "review-autofix-watch   - review autofix: SessionStart hook (resume listening after restart)"
+	@echo "review-autofix-stop    - review autofix: Stop hook (remind about unhandled review items)"
 	@echo "review-watch           - review autofix: start watching the current branch PR"
 	@echo "review-unwatch         - review autofix: stop watching the current branch PR"
 	@echo "review-wait            - review autofix: wait for the AI review result and print it"
@@ -144,3 +145,6 @@ review-dismiss:
 
 review-restart:
 	$(AUTOFIX) restart
+
+review-autofix-stop:
+	$(AUTOFIX) hook-stop

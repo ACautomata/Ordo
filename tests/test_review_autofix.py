@@ -203,8 +203,9 @@ class AutofixTest(unittest.TestCase):
         self.assertIn("F001", message)
         self.assertIn("missing-close", message)
         self.assertIn("loader.py:1", message)
-        self.assertIn(".claude/skills/review-autofix/SKILL.md", message)
+        self.assertIn("Critically evaluate each finding", message)
         self.assertIn("make review-dismiss", message)
+        self.assertIn("make review-resolve", message)
         state = self.store.load()
         self.assertEqual((REPO, 7, "feature/test", "s1"), (state.repo, state.number, state.branch, state.session))
         self.assertNotEqual("", state.delivered)
@@ -425,6 +426,26 @@ class AutofixTest(unittest.TestCase):
         self.assertIn("PR #8", message)
         self.assertEqual(8, self.store.load().number)
 
+    def test_stop_hook_reminds_once_about_delivered_unhandled_items(self) -> None:
+        self.activate()
+        self.gateway.summary_body = self.reviews.summary([HEADS[0]], [(BLOCKER, "open")])
+        self.gateway.thread_list = [THREAD]
+        hook = {"cwd": str(self.root), "session_id": "s1"}
+        self.assertIsNone(autofix.Autofix().hook_stop(hook))
+        self.assertIsNotNone(self.autofix.hook_watch(hook))
+        decision = json.loads(self.autofix.hook_stop({**hook, "stop_hook_active": False}))
+        self.assertEqual("block", decision["decision"])
+        self.assertIn("F001", decision["reason"])
+        self.assertIn("PRRT_1", decision["reason"])
+        self.assertIn("make review-dismiss", decision["reason"])
+        self.assertIn("make review-resolve", decision["reason"])
+        self.assertIn("not repeated", decision["reason"])
+        self.assertIsNone(self.autofix.hook_stop({**hook, "stop_hook_active": True}))
+        self.assertIsNone(self.autofix.hook_stop({**hook, "session_id": "other"}))
+        self.gateway.summary_body = self.reviews.summary([HEADS[0]], [], both_clear=True)
+        self.gateway.thread_list = []
+        self.assertIsNone(self.autofix.hook_stop(hook))
+
     def test_locked_watcher_makes_duplicate_hooks_exit_quietly(self) -> None:
         self.activate()
         self.gateway.summary_body = self.reviews.summary([HEADS[0]], [(BLOCKER, "open")])
@@ -626,6 +647,12 @@ class AutofixCliTest(unittest.TestCase):
                 self.assertEqual(0, cli.run(["hook-tool"]))
             self.assertEqual("gh pr create", hook.call_args.args[0]["tool_input"]["command"])
         self.assertEqual("message\n", out.getvalue())
+        with mock.patch.object(autofix.Autofix, "hook_stop", return_value='{"decision": "block"}') as stop:
+            out = io.StringIO()
+            with mock.patch.object(sys, "stdin", io.StringIO(hook_payload)), redirect_stdout(out):
+                self.assertEqual(0, cli.run(["hook-stop"]))
+            self.assertEqual("s1", stop.call_args.args[0]["session_id"])
+        self.assertEqual('{"decision": "block"}\n', out.getvalue())
         with mock.patch.object(autofix.Autofix, "hook_session", return_value=None):
             err = io.StringIO()
             with mock.patch.object(sys, "stdin", io.StringIO("not json")), redirect_stderr(err):
@@ -766,6 +793,20 @@ else:
             )
             self.assertEqual(2, restarted.returncode, restarted.stderr)
             self.assertIn("F001", restarted.stderr)
+
+            stopped = subprocess.run(
+                ["bash", str(root / ".claude" / "hooks" / "review-autofix-stop.sh")],
+                cwd=root,
+                env=env,
+                input=json.dumps({"session_id": "s2", "cwd": str(root), "stop_hook_active": False}),
+                text=True,
+                capture_output=True,
+                timeout=60,
+            )
+            self.assertEqual(0, stopped.returncode)
+            decision = json.loads(stopped.stdout)
+            self.assertEqual("block", decision["decision"])
+            self.assertIn("F001", decision["reason"])
 
             reply = "Fixed in abc123; $(id) `x`"
             resolved = subprocess.run(

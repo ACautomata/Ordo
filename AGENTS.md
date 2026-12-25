@@ -22,7 +22,7 @@ Short-lived branches (`feature/*`, `release/*`, `hotfix/*`) are deleted **only**
 
 Run the same checks locally: `make hooks` (once per clone), then `make check` (or `make lint-git` / `make lint-python`).
 
-After the session creates a PR, the review autofix watcher listens to that PR's AI review and returns results to the session (persisted across Claude Code restarts). Handle results with `.claude/skills/review-autofix/SKILL.md`: fix real defects; reject invalid findings with `make review-dismiss`; reply and resolve review threads with `make review-resolve`; restart paused reviews with `make review-restart`.
+After the session creates a PR, review autofix hooks listen to that PR's AI review and return results to the session (persisted across Claude Code restarts). Each hook message restates the rules: fix real defects and push; reject invalid findings with `FINDING=F001 REASON='...' make review-dismiss`; reply and resolve review threads with `THREAD=<id> REPLY='...' make review-resolve`; restart paused reviews with `make review-restart`. A Stop hook reminds once if delivered items are still unhandled.
 
 ## Task runner
 

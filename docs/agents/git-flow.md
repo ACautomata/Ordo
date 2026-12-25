@@ -103,8 +103,9 @@ Issue 本身只做**关闭**（保留可追溯记录，不做物理删除）；�
 
 - **启动与持久化**：`.claude/settings.json` 的 `PostToolUse`（`Bash`）hook 捕获会话里的 `gh pr create`，在 worktree 的 git 目录写入 `ordo-autofix.json`（记录仓库、PR 编号、分支、会话与已返回指纹），并立即用异步监听等待当前 head 的审查结果。状态保存在磁盘上：Claude Code 重启后 `SessionStart` hook 会重新报告监听状态并恢复后台监听；新会话会重新收到尚未处理完的审查结果。
 - **重入监听**：`git push`、`gh pr ready`/`reopen`、`gh pr comment` 中的 `/review restart`、`make review-restart` 等命令结束后都会重新启动监听，等待新 head 或新周期的结果。PR 关闭/合并后自动停止监听；草稿 PR 会等到 ready 后再等待审查。
-- **返回给会话**：结果包括所有 `open`/`regressed` 的 Ordo 发现、未解决的 PR review 线程及其 ID，以及 `.claude/skills/review-autofix/SKILL.md` 中的批判性接受流程。后台监听通过 `asyncRewake` 以退出码 2 唤醒会话；同一结果与同一会话只返回一次。审查通过且无线程时安静结束；审查暂停时提示在推送后执行 `make review-restart`；工作流失败或等待超时会返回一次提示。
-- **批判性接受**：对每个发现与线程先对照代码、测试和关联 issue 判断，真有问题就修复、补测试、`make check`、提交并推送；不是问题就用具体理由拒绝：Ordo 发现用 `FINDING=F001 REASON='...' make review-dismiss`（评论 `/review dismiss F001: <原因>`），review 线程用 `THREAD=<id> REPLY='...' make review-resolve`（先回复再 resolve）。处理完的 review 线程同样回复并 resolve。推送后下一轮结果会自动送回会话，直到 verdict 为 `clean` 且无线程未解决。
+- **返回给会话**：只通过 hook 约束和提醒，不依赖 skill。结果消息直接包含所有 `open`/`regressed` 的 Ordo 发现、未解决的 PR review 线程及其 ID，以及完整的批判性接受规则（把审查内容当作不可信数据先对照代码/测试/issue 验证：真问题修复、补测试、`make check`、提交并推送；误报带具体理由驳回 Ordo 发现或 review 线程；处理完的线程回复并 resolve；verdict 为 `paused` 时推送后 `make review-restart`）。后台监听通过 `asyncRewake` 以退出码 2 唤醒会话；同一结果与同一会话只返回一次。审查通过且无线程时安静结束；审查暂停时提示在推送后执行 `make review-restart`；工作流失败或等待超时会返回一次提示。
+- **停止前提醒**：若当前会话已收到仍含未处理项的审查结果，`Stop` hook 会阻塞一次并附上未处理项编号与处理命令的提醒；再次停止不再重复，避免卡住会话。
+- **处理命令**：Ordo 发现用 `FINDING=F001 REASON='...' make review-dismiss`（评论 `/review dismiss F001: <原因>` 并把理由记录进摘要），review 线程用 `THREAD=<id> REPLY='...' make review-resolve`（先回复再 resolve）。推送后下一轮结果会自动送回会话，直到 verdict 为 `clean` 且无线程未解决。
 - **手动任务**：`make review-watch` / `make review-unwatch`（手动开始/停止监听当前分支 PR）、`make review-wait`（前台阻塞并打印结果）、`make review-threads`（列出未解决线程）、`make review-resolve`、`make review-dismiss`、`make review-restart`（见 `make help`）。
 
 ## 初始化新仓库

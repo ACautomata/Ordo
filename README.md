@@ -10,8 +10,7 @@
 | `docs/agents/` | `issue-tracker.md`、`triage-labels.md`、`domain.md` 与 `setup-matt-pocock-skills` 种子一致；另有 `git-flow.md` |
 | `.claude/settings.json` | 声明 `mattpocock` / `cursor-plugins` 插件市场，启用 `mattpocock-skills` 与 `pstack`，注册 `SessionStart` 自举与 review autofix hook |
 | `.claude/rules/pstack-models.md` | 项目级 pstack 模型规则（Claude Code 自动加载，格式同 `setup-pstack`） |
-| `.claude/hooks/` | `bootstrap.sh`（首次启动幂等自举）与 `review-autofix-*.sh`（监听 PR 的 AI 审查结果并返回给会话） |
-| `.claude/skills/review-autofix/SKILL.md` | review autofix 的批判性接受流程：修复、带理由驳回、回复并 resolve review 线程 |
+| `.claude/hooks/` | `bootstrap.sh`（首次启动幂等自举）与 `review-autofix-*.sh`（监听 PR 的 AI 审查结果、返回给会话并在停止前提醒未处理项） |
 | `GLOSSARY.md` | 领域术语文档（符合 `domain-modeling` 的 `GLOSSARY-FORMAT.md`）；ADR 按需懒创建于 `docs/adr/0001-<slug>.md` |
 | `gitflow.toml` | Git Flow 与 Conventional Commits 规则的唯一来源 |
 | `python-rules.toml` | Python OOP/组合规则的确定性检查配置（属性上限、允许的第三方基类等）及覆盖范围注释 |
@@ -48,7 +47,7 @@
 
 配置仓库 Actions secret `ANTHROPIC_API_KEY` 后，PR-Agent 先快审并更新 PR 描述，快审没有阻塞问题时再由 Claude Code Action 深审。两者共用一条持续更新的 PR 评论。前两轮审查完整 PR，第三轮起只审增量。第三轮或之后仍有阻塞问题时，工作流会暂停并请作者重新考虑方案。调整后，作者或维护者可评论 `/review restart` 重新开始。
 
-会话中创建 PR 时内置的 review autofix 会启动并专门监听该 PR：后台阻塞等待 AI 审查结果，有了结果返回给会话；结果按 `.claude/skills/review-autofix/SKILL.md` 批判性接受——真有问题修复并推送，误报用 `make review-dismiss` 说明原因驳回，review 线程回复后 resolve。监听状态保存在 worktree 的 git 目录中，Claude Code 重启后仍会自动恢复。详见 [Review autofix](docs/agents/git-flow.md#review-autofix)。
+会话中创建 PR 时内置的 review autofix 会启动并专门监听该 PR：背景 hook 阻塞等待 AI 审查结果，有了结果返回给会话；返回结果的 hook 消息直接附带批判性接受规则——先对照代码/测试/issue 验证，真有问题修复并推送，误报用 `make review-dismiss` 说明原因驳回，review 线程回复后 resolve；未处理完就结束会话时 Stop hook 会再提醒一次。监听状态保存在 worktree 的 git 目录中，Claude Code 重启后仍会自动恢复。详见 [Review autofix](docs/agents/git-flow.md#review-autofix)。
 
 ## 校验规则
 

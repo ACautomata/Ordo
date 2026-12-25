@@ -27,6 +27,7 @@ class AutofixCli:
         for name, help_text in (
             ("hook-tool", "PostToolUse hook: activate the watch and listen for review results"),
             ("hook-session", "SessionStart hook: report an active watch to the session"),
+            ("hook-stop", "Stop hook: remind the session about unhandled review items"),
             ("hook-watch", "SessionStart hook: resume listening after a restart"),
             ("wait", "wait for the current PR's AI review result and print it"),
             ("watch", "start watching the current branch's pull request"),
@@ -51,7 +52,7 @@ class AutofixCli:
         return data if isinstance(data, dict) else {}
 
     def execute(self, autofix: Autofix, args: argparse.Namespace) -> str | None:
-        if args.command in ("hook-tool", "hook-session", "hook-watch"):
+        if args.command in ("hook-tool", "hook-session", "hook-watch", "hook-stop"):
             hook = self.read_hook()
             cwd = hook.get("cwd")
             if isinstance(cwd, str) and Path(cwd).is_dir():
@@ -59,6 +60,7 @@ class AutofixCli:
             handler = {
                 "hook-tool": autofix.hook_tool,
                 "hook-session": autofix.hook_session,
+                "hook-stop": autofix.hook_stop,
                 "hook-watch": autofix.hook_watch,
             }[args.command]
             return handler(hook)
