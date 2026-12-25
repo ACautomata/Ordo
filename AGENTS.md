@@ -22,6 +22,8 @@ Short-lived branches (`feature/*`, `release/*`, `hotfix/*`) are deleted **only**
 
 Run the same checks locally: `make hooks` (once per clone), then `make check` (or `make lint-git` / `make lint-python`).
 
+After the session creates a PR, the review autofix watcher listens to that PR's AI review and returns results to the session (persisted across Claude Code restarts). Handle results with `.claude/skills/review-autofix/SKILL.md`: fix real defects; reject invalid findings with `make review-dismiss`; reply and resolve review threads with `make review-resolve`; restart paused reviews with `make review-restart`.
+
 ## Task runner
 
 Every task runs through the root `Makefile` (`make help` lists targets); task code lives under `.github/` and `.githooks/lib/`. Never add a `scripts/` directory or call task code by file path from hooks, CI, or docs.

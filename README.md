@@ -8,15 +8,16 @@
 | --- | --- |
 | `AGENTS.md` | 唯一仓库入口（不另建 `CLAUDE.md`，Claude Code 原生读取 `AGENTS.md`），避免 `setup-matt-pocock-skills` 把 `## Agent skills` 写进两个文件 |
 | `docs/agents/` | `issue-tracker.md`、`triage-labels.md`、`domain.md` 与 `setup-matt-pocock-skills` 种子一致；另有 `git-flow.md` |
-| `.claude/settings.json` | 声明 `mattpocock` / `cursor-plugins` 插件市场，启用 `mattpocock-skills` 与 `pstack`，注册 `SessionStart` 自举 hook |
+| `.claude/settings.json` | 声明 `mattpocock` / `cursor-plugins` 插件市场，启用 `mattpocock-skills` 与 `pstack`，注册 `SessionStart` 自举与 review autofix hook |
 | `.claude/rules/pstack-models.md` | 项目级 pstack 模型规则（Claude Code 自动加载，格式同 `setup-pstack`） |
-| `.claude/hooks/bootstrap.sh` | 首次启动 Claude Code 时自动执行幂等自举 |
+| `.claude/hooks/` | `bootstrap.sh`（首次启动幂等自举）与 `review-autofix-*.sh`（监听 PR 的 AI 审查结果并返回给会话） |
+| `.claude/skills/review-autofix/SKILL.md` | review autofix 的批判性接受流程：修复、带理由驳回、回复并 resolve review 线程 |
 | `GLOSSARY.md` | 领域术语文档（符合 `domain-modeling` 的 `GLOSSARY-FORMAT.md`）；ADR 按需懒创建于 `docs/adr/0001-<slug>.md` |
 | `gitflow.toml` | Git Flow 与 Conventional Commits 规则的唯一来源 |
 | `python-rules.toml` | Python OOP/组合规则的确定性检查配置（属性上限、允许的第三方基类等）及覆盖范围注释 |
 | `Makefile` | 任务运行器：`make help` 列出全部任务（hooks、lint、test、bootstrap、issue 分支生命周期、AI 审查）；目标只调用 `.github/` 与 `.githooks/lib/` 中的代码 |
 | `.githooks/` | `lib/lint_git.py`（分支/提交/PR 校验）、`lib/lint_python.py`（Python OOP 规则的 AST 确定性检查）与 `pre-commit`、`commit-msg`、`pre-push` 钩子（只调用 `make` 目标） |
-| `.github/` | `bootstrap_repo.py`、`branch_lifecycle.py`、`ai_review.py` 与 `review/`：仓库自举、短期分支回收、AI 审查范围与发布逻辑（无 `scripts/` 目录） |
+| `.github/` | `bootstrap_repo.py`、`branch_lifecycle.py`、`ai_review.py`、`review_autofix.py` 与 `review/`：仓库自举、短期分支回收、AI 审查范围与发布、review autofix 监听逻辑（无 `scripts/` 目录） |
 | `REVIEW.md` | PR-Agent 和 Claude Code 共用的审查策略 |
 | `.github/workflows/` | `git-flow lint`、`issue branch lifecycle` 与 `AI review` |
 | `.github/rulesets/` | GitHub 分支 ruleset 定义（保护 `main`/`develop`、限制分支创建名） |
@@ -45,7 +46,9 @@
 
 ## AI 检查
 
-配置仓库 Actions secret `ANTHROPIC_API_KEY` 后，PR-Agent 先快审并更新 PR 描述，快审没有阻塞问题时再由 Claude Code Action 深审。两者共用一条持续更新的 PR 评论。前两轮审查完整 PR，第三轮起只审增量。第三轮或之后仍有阻塞问题时，工作流会暂停并请作者重新考虑方案。调整后，作者或维护者可评论 `/review restart` 重新开始。详见 [AI 检查与命令](docs/agents/git-flow.md#ai-检查)。
+配置仓库 Actions secret `ANTHROPIC_API_KEY` 后，PR-Agent 先快审并更新 PR 描述，快审没有阻塞问题时再由 Claude Code Action 深审。两者共用一条持续更新的 PR 评论。前两轮审查完整 PR，第三轮起只审增量。第三轮或之后仍有阻塞问题时，工作流会暂停并请作者重新考虑方案。调整后，作者或维护者可评论 `/review restart` 重新开始。
+
+会话中创建 PR 时内置的 review autofix 会启动并专门监听该 PR：后台阻塞等待 AI 审查结果，有了结果返回给会话；结果按 `.claude/skills/review-autofix/SKILL.md` 批判性接受——真有问题修复并推送，误报用 `make review-dismiss` 说明原因驳回，review 线程回复后 resolve。监听状态保存在 worktree 的 git 目录中，Claude Code 重启后仍会自动恢复。详见 [Review autofix](docs/agents/git-flow.md#review-autofix)。
 
 ## 校验规则
 
