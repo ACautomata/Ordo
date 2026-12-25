@@ -6,9 +6,9 @@ labels, Actions secrets, local git hooksPath, or Claude plugins. This script
 reconciles them on GitHub and locally from files in the repository.
 
 Usage:
-    python3 .github/scripts/bootstrap_repo.py            # bootstrap now
-    python3 .github/scripts/bootstrap_repo.py --auto     # non-interactive (SessionStart)
-    python3 .github/scripts/bootstrap_repo.py --dry-run  # preview actions
+    make bootstrap            # bootstrap now
+    make bootstrap-auto       # non-interactive (SessionStart)
+    make bootstrap-dry-run    # preview actions
 
 Secrets are write-only on GitHub: the value for ANTHROPIC_API_KEY is read from
 the process environment or a gitignored `.env` file at the repo root.
@@ -24,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 RULESET_DIR = ROOT / ".github" / "rulesets"
 TRIAGE_DOC = ROOT / "docs" / "agents" / "triage-labels.md"
 ENV_FILE = ROOT / ".env"
@@ -337,7 +337,7 @@ class Bootstrapper:
             self.warnings.append(
                 "Actions secret ANTHROPIC_API_KEY is missing. Add it to a gitignored .env file "
                 "(`echo 'ANTHROPIC_API_KEY=<key>' >> .env`), then run "
-                "`python3 .github/scripts/bootstrap_repo.py` (or `gh secret set ANTHROPIC_API_KEY`)."
+                "`make bootstrap` (or `gh secret set ANTHROPIC_API_KEY`)."
             )
             return
         if self.dry_run:

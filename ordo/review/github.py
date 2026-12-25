@@ -8,8 +8,8 @@ import subprocess
 from dataclasses import dataclass
 from urllib.parse import quote
 
-from branch_lifecycle import DEFAULT_CONFIG, LifecycleRules, RefFinder
-from review.model import SHA, Review
+from ordo.branch_lifecycle import DEFAULT_CONFIG, LifecycleRules, RefFinder
+from ordo.review.model import SHA, Review
 
 CLEAN = "pr-agent:clean"
 PAUSE = "review:rethink"

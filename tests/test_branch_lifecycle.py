@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import importlib.util
 import json as jsonlib
+import shutil
 import sys
 import tempfile
 import tomllib
@@ -12,26 +12,13 @@ from subprocess import CompletedProcess, run
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-LINT_GIT_PATH = ROOT / ".githooks" / "lib" / "lint_git.py"
-LIFECYCLE_PATH = ROOT / ".github" / "scripts" / "branch_lifecycle.py"
-BOOTSTRAP_PATH = ROOT / ".github" / "scripts" / "bootstrap_repo.py"
 PRE_PUSH_PATH = ROOT / ".githooks" / "pre-push"
 ZERO_SHA = "0" * 40
 
+sys.path.insert(0, str(ROOT))
+from ordo import bootstrap_repo, branch_lifecycle, lint_git
 
-class ModuleLoader:
-    def load(self, name: str, path: Path) -> object:
-        spec = importlib.util.spec_from_file_location(name, path)
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-        return module
-
-
-lint_git = ModuleLoader().load("lint_git", LINT_GIT_PATH)
-branch_lifecycle = ModuleLoader().load("branch_lifecycle", LIFECYCLE_PATH)
-bootstrap_repo = ModuleLoader().load("bootstrap_repo", BOOTSTRAP_PATH)
+sys.path.pop(0)
 
 
 class InMemoryGitHubGateway:
@@ -119,10 +106,10 @@ class BranchRulesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
-            lib_dir = root / ".githooks" / "lib"
-            lib_dir.mkdir(parents=True)
-            (lib_dir / "lint_git.py").write_text(LINT_GIT_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+            shutil.copy2(ROOT / "Makefile", root / "Makefile")
+            shutil.copytree(ROOT / "ordo", root / "ordo", ignore=shutil.ignore_patterns("__pycache__"))
             (root / "gitflow.toml").write_text((ROOT / "gitflow.toml").read_text(encoding="utf-8"), encoding="utf-8")
+            (root / ".githooks").mkdir()
             hook = root / ".githooks" / "pre-push"
             hook.write_text(PRE_PUSH_PATH.read_text(encoding="utf-8"), encoding="utf-8")
 
@@ -151,25 +138,25 @@ class BranchRulesTest(unittest.TestCase):
 
     def test_linter_cli_deletion_and_sync_pr(self) -> None:
         rc = run(
-            [sys.executable, str(LINT_GIT_PATH), "--config", str(ROOT / "gitflow.toml"), "deletion", "release/0.1.0"],
-            capture_output=True, text=True,
+            [sys.executable, "-m", "ordo.lint_git", "--config", str(ROOT / "gitflow.toml"), "deletion", "release/0.1.0"],
+            cwd=ROOT, capture_output=True, text=True,
         )
         self.assertEqual(1, rc.returncode)
 
         sync_ok = run(
-            [sys.executable, str(LINT_GIT_PATH), "pull-request", "main", "develop", "--body", "Sync main back into develop. Ref https://github.com/o/r/issues/3"],
+            [sys.executable, "-m", "ordo.lint_git", "pull-request", "main", "develop", "--body", "Sync main back into develop. Ref https://github.com/o/r/issues/3"],
             cwd=ROOT, capture_output=True, text=True,
         )
         self.assertEqual(0, sync_ok.returncode, sync_ok.stderr)
 
         sync_no_link = run(
-            [sys.executable, str(LINT_GIT_PATH), "pull-request", "main", "develop", "--body", "Sync without issue link"],
+            [sys.executable, "-m", "ordo.lint_git", "pull-request", "main", "develop", "--body", "Sync without issue link"],
             cwd=ROOT, capture_output=True, text=True,
         )
         self.assertEqual(1, sync_no_link.returncode)
 
         bad_target = run(
-            [sys.executable, str(LINT_GIT_PATH), "pull-request", "release/0.1.0", "develop", "--body", "Closes #3"],
+            [sys.executable, "-m", "ordo.lint_git", "pull-request", "release/0.1.0", "develop", "--body", "Closes #3"],
             cwd=ROOT, capture_output=True, text=True,
         )
         self.assertEqual(1, bad_target.returncode)
@@ -320,7 +307,7 @@ class BranchLifecycleTest(unittest.TestCase):
 
     def test_lint_pr_missing_issue_reports_link_violation_once(self) -> None:
         rc = run(
-            [sys.executable, str(LINT_GIT_PATH), "pull-request", "feature/thing", "develop", "--body", "no link here", "--range", "HEAD..HEAD"],
+            [sys.executable, "-m", "ordo.lint_git", "pull-request", "feature/thing", "develop", "--body", "no link here", "--range", "HEAD..HEAD"],
             cwd=ROOT, capture_output=True, text=True,
         )
         self.assertEqual(1, rc.returncode)

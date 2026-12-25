@@ -13,9 +13,9 @@ from copy import deepcopy
 from pathlib import Path
 from unittest import mock
 
-SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
-sys.path.insert(0, str(SCRIPTS))
-import ai_review
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from ordo import ai_review
 
 sys.path.pop(0)
 

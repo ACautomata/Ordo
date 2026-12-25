@@ -1,32 +1,18 @@
 from __future__ import annotations
 
-import importlib.util
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess, run
-from types import ModuleType
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-LINTER_PATH = ROOT / ".githooks" / "lib" / "lint_python.py"
-BOOTSTRAP_PATH = ROOT / ".github" / "scripts" / "bootstrap_repo.py"
+sys.path.insert(0, str(ROOT))
+from ordo import bootstrap_repo, lint_python
 
-
-class LinterLoader:
-    def load(self, name: str, path: Path) -> ModuleType:
-        spec = importlib.util.spec_from_file_location(name, path)
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-        return module
-
-
-lint_python = LinterLoader().load("lint_python", LINTER_PATH)
-bootstrap_repo = LinterLoader().load("bootstrap_repo", BOOTSTRAP_PATH)
+sys.path.pop(0)
 
 
 class LintPythonTest(unittest.TestCase):

@@ -11,8 +11,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from review.github import CLEAN, PAUSE, GitHub, Patch
-from review.model import KEY, Report, Review
+from ordo.review.github import CLEAN, PAUSE, GitHub, Patch
+from ordo.review.model import KEY, Report, Review
 
 
 @dataclass

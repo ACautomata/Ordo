@@ -14,9 +14,10 @@
 | `GLOSSARY.md` | 领域术语文档（符合 `domain-modeling` 的 `GLOSSARY-FORMAT.md`）；ADR 按需懒创建于 `docs/adr/0001-<slug>.md` |
 | `gitflow.toml` | Git Flow 与 Conventional Commits 规则的唯一来源 |
 | `python-rules.toml` | Python OOP/组合规则的确定性检查配置（属性上限、允许的第三方基类等）及覆盖范围注释 |
-| `.githooks/` | `lib/lint_git.py`（分支/提交/PR 校验）、`lib/lint_python.py`（Python OOP 规则的 AST 确定性检查）与 `pre-commit`、`commit-msg`、`pre-push` 钩子 |
+| `Makefile` | 任务运行器：`make help` 列出全部任务（hooks、lint、test、bootstrap、issue 分支生命周期、AI 审查）；目标只调用 `ordo/` 中的代码 |
+| `ordo/` | 模板自身工具代码：`lint_git.py`（分支/提交/PR 校验）、`lint_python.py`（Python OOP 规则的 AST 确定性检查）、`bootstrap_repo.py`、`branch_lifecycle.py`、`ai_review.py` 与 `review/` |
+| `.githooks/` | `pre-commit`、`commit-msg`、`pre-push` 钩子，只调用 `make` 目标 |
 | `REVIEW.md` | PR-Agent 和 Claude Code 共用的审查策略 |
-| `.github/scripts/` | 仓库自举、短期分支回收、AI 审查范围与发布逻辑 |
 | `.github/workflows/` | `git-flow lint`、`issue branch lifecycle` 与 `AI review` |
 | `.github/rulesets/` | GitHub 分支 ruleset 定义（保护 `main`/`develop`、限制分支创建名） |
 
@@ -34,9 +35,11 @@
      `.env` 已在 `.gitignore` 中，不会被提交。也可以在 shell 中 `export ANTHROPIC_API_KEY=...`；若当前 `gh` 登录 token 权限不足（rulesets、标签或 Actions secrets），可在 `.env` 中另配 `GH_ADMIN_TOKEN`（同时需要 Administration、Secrets、Issues 的读写权限）。
    - 若新仓库为**私有**且个人账号是 **GitHub Free**，GitHub 不会启用私有仓库的 rulesets（需 GitHub Pro 或把仓库设为公开）。
 3. 在仓库目录启动 Claude Code 并接受工作区信任提示：
-   - 首次 `SessionStart` 会自动运行 `.github/scripts/bootstrap_repo.py --auto`，完成本地 hooks、`develop` 分支、关闭“合并后自动删分支”（交给 issue 生命周期）、triage 标签、rulesets、`ANTHROPIC_API_KEY` secret，以及 `mattpocock-skills`、`pstack` 插件安装。
+   - 首次 `SessionStart` 会自动通过 `make bootstrap-auto` 运行仓库自举（`ordo/bootstrap_repo.py --auto`），完成本地 hooks、`develop` 分支、关闭“合并后自动删分支”（交给 issue 生命周期）、triage 标签、rulesets、`ANTHROPIC_API_KEY` secret，以及 `mattpocock-skills`、`pstack` 插件安装。
    - 若插件是在本次会话中途安装的，执行 `/reload-plugins` 或重开会话即可加载 `/mattpocock-skills:*` 与 `/pstack:*`。
-   - 不启动 Claude Code 时，也可直接运行 `python3 .github/scripts/bootstrap_repo.py`。
+   - 不启动 Claude Code 时，也可直接运行 `make bootstrap`。
+
+  新仓库随模板继承根目录 `Makefile` 与 `ordo/` 工具包：所有任务通过 `make` 运行（`make help`），任务逻辑放在代码库中，不使用 `scripts/` 目录。
 
 之后可在新仓库里直接运行 `/mattpocock-skills:setup-matt-pocock-skills` 和 `/pstack:setup-pstack` 复核/定制配置：模板预置的文件与这两个技能的标准输出一致。
 
@@ -53,7 +56,7 @@
 
 ## Python 提交前确定性检查
 
-`.githooks/lib/lint_python.py` 用纯 `ast` 对 Python OOP/组合规则做确定性检查（零第三方依赖），在 `pre-commit`（检查 git 暂存区中的 `.py` 文件）和 CI（检查全部 `.py` 文件并跑 `tests/test_lint_python.py`）强制执行：
+`ordo/lint_python.py` 用纯 `ast` 对 Python OOP/组合规则做确定性检查（零第三方依赖），在 `pre-commit`（检查 git 暂存区中的 `.py` 文件）和 CI（检查全部 `.py` 文件并跑 `tests/test_lint_python.py`）强制执行：
 
 - 禁止模块级自由函数（`main` 除外）及模块级赋值 lambda（`PY101`）。
 - 禁止继承具体实现类；只允许 `Protocol`/`ABC` 接口（含跨文件定义的接口）、异常类、`NamedTuple`/`TypedDict`/`Enum` 及 `python-rules.toml` 里 `allowed_bases` 配置的框架基类（`PY201`）。
@@ -61,4 +64,4 @@
 - 禁止 `Helper`/`Utils`/`Common` 等泛化类名、下划线开头的私有类名、嵌套/函数内类、纯静态方法工具类（`PY401`–`PY403`）。
 - 禁止目录/包名含下划线（`PY501`）；禁止相对 import、`try` 块内 import、函数或类体内 import（`PY601`–`PY603`）。
 
-哪些属于确定性覆盖、哪些仍需人工评审（如“职责是否单一”“调用方是否依赖接口类型”），已在 `python-rules.toml` 头部注释中逐条写明。手动运行：`python3 .githooks/lib/lint_python.py` 或 `python3 .githooks/lib/lint_python.py --staged`。
+哪些属于确定性覆盖、哪些仍需人工评审（如“职责是否单一”“调用方是否依赖接口类型”），已在 `python-rules.toml` 头部注释中逐条写明。手动运行：`make lint-python` 或 `make lint-python-staged`。

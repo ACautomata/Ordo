@@ -20,8 +20,12 @@ Git Flow + Conventional Commits: rules live in `gitflow.toml`, process in `docs/
 
 Short-lived branches (`feature/*`, `release/*`, `hotfix/*`) are deleted **only** by GitHub Actions when their linked issues close. Never merge PRs with `--delete-branch`, and never delete them via `git push --delete` or the API. Merge feature/release/hotfix PRs with squash; merge `main` → `develop` sync PRs with a merge commit.
 
-Run the same checks locally: `git config core.hooksPath .githooks` (once per clone), then `python3 .githooks/lib/lint_git.py check` and `python3 .githooks/lib/lint_python.py`.
+Run the same checks locally: `make hooks` (once per clone), then `make check` (or `make lint-git` / `make lint-python`).
+
+## Task runner
+
+Every task runs through the root `Makefile` (`make help` lists targets); task logic lives in the `ordo/` package. Never add a `scripts/` directory or call task code by file path from hooks, CI, or docs.
 
 ## Python code style
 
-Python rules (OOP first, composition over inheritance) are enforced deterministically by `.githooks/lib/lint_python.py` (config and coverage notes in `python-rules.toml`) on staged files in `pre-commit` and on all files in CI.
+Python rules (OOP first, composition over inheritance) are enforced deterministically by `ordo/lint_python.py` (config and coverage notes in `python-rules.toml`) on staged files in `pre-commit` and on all files in CI (`make lint-python`).
