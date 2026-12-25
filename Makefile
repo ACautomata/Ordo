@@ -7,12 +7,16 @@ LINT_PYTHON = $(PYTHON) .githooks/lib/lint_python.py
 BOOTSTRAP = $(PYTHON) .github/bootstrap_repo.py
 LIFECYCLE = $(PYTHON) .github/branch_lifecycle.py
 REVIEW = $(PYTHON) .github/ai_review.py
+AUTOFIX = $(PYTHON) .github/review_autofix.py
 
 .PHONY: help hooks lint lint-git lint-python lint-python-staged test check \
 	hook-pre-commit hook-commit-msg hook-pre-push lint-pull-request \
 	bootstrap bootstrap-dry-run bootstrap-auto \
 	lifecycle-pr lifecycle-issue lifecycle-deleted-ref lifecycle-sweep \
-	review-prepare review-gate review-publish
+	review-prepare review-gate review-publish \
+	review-autofix-tool review-autofix-session review-autofix-watch review-autofix-stop \
+	review-watch review-unwatch review-wait review-threads \
+	review-resolve review-dismiss review-restart
 
 help:
 	@echo "help                   - list available tasks"
@@ -37,6 +41,17 @@ help:
 	@echo "review-prepare         - AI review: select scope and handle maintainer commands"
 	@echo "review-gate            - AI review: validate the quick review verdict"
 	@echo "review-publish         - AI review: publish the single review summary"
+	@echo "review-autofix-tool    - review autofix: PostToolUse hook (activate watch and listen)"
+	@echo "review-autofix-session - review autofix: SessionStart hook (report active watch)"
+	@echo "review-autofix-watch   - review autofix: SessionStart hook (resume listening after restart)"
+	@echo "review-autofix-stop    - review autofix: Stop hook (remind about unhandled review items)"
+	@echo "review-watch           - review autofix: start watching the current branch PR"
+	@echo "review-unwatch         - review autofix: stop watching the current branch PR"
+	@echo "review-wait            - review autofix: wait for the AI review result and print it"
+	@echo "review-threads         - review autofix: list unresolved review threads"
+	@echo "review-resolve         - review autofix: reply and resolve a review thread (env: THREAD, REPLY)"
+	@echo "review-dismiss         - review autofix: dismiss an Ordo finding with a reason (env: FINDING, REASON)"
+	@echo "review-restart         - review autofix: restart a paused AI review cycle"
 
 hooks:
 	$(BOOTSTRAP) --hooks-only
@@ -100,3 +115,36 @@ review-gate:
 
 review-publish:
 	$(REVIEW) publish
+
+review-autofix-tool:
+	$(AUTOFIX) hook-tool
+
+review-autofix-session:
+	$(AUTOFIX) hook-session
+
+review-autofix-watch:
+	$(AUTOFIX) hook-watch
+
+review-watch:
+	$(AUTOFIX) watch
+
+review-unwatch:
+	$(AUTOFIX) unwatch
+
+review-wait:
+	$(AUTOFIX) wait
+
+review-threads:
+	$(AUTOFIX) threads
+
+review-resolve:
+	$(AUTOFIX) resolve "$$THREAD" "$$REPLY"
+
+review-dismiss:
+	$(AUTOFIX) dismiss "$$FINDING" "$$REASON"
+
+review-restart:
+	$(AUTOFIX) restart
+
+review-autofix-stop:
+	$(AUTOFIX) hook-stop
