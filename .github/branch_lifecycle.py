@@ -26,11 +26,13 @@ Run by .github/workflows/issue-branch-lifecycle.yml (and safe to run locally):
 A branch is kept while any linked issue is open, while it has an open pull request,
 or when it has no linked issue at all. Issues themselves are closed, never deleted.
 
-Usage:
-    branch_lifecycle.py --pr NUMBER [--repo OWNER/REPO] [--dry-run]
-    branch_lifecycle.py --issue NUMBER [--repo OWNER/REPO] [--dry-run]
-    branch_lifecycle.py --deleted-ref BRANCH_NAME [--repo OWNER/REPO] [--dry-run]
-    branch_lifecycle.py --sweep [--repo OWNER/REPO] [--dry-run]
+Usage (via make targets in the repository Makefile; values are read from the environment):
+    PR=NUMBER make lifecycle-pr
+    ISSUE=NUMBER make lifecycle-issue
+    REF=BRANCH_NAME make lifecycle-deleted-ref
+    make lifecycle-sweep
+
+Or directly: python3 .github/branch_lifecycle.py --pr NUMBER [--repo OWNER/REPO] [--dry-run]
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ from subprocess import CompletedProcess, TimeoutExpired, run
 from typing import Pattern
 from urllib.parse import quote
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "gitflow.toml"
 URL_REF = re.compile(
     r"^https?://github\.com/(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(?P<number>\d+)$"
