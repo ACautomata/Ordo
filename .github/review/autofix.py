@@ -130,7 +130,9 @@ class CommandTriggers:
     def triggers_review(self) -> bool:
         return bool(
             re.search(
-                r"\bgit\b[^\n;|&]*\bpush\b"
+                r"\bgit(?:\s+(?:-C|-c|--git-dir|--work-tree|--namespace|--config-env)"
+                r"(?:\s+|=\s*)(?:\"[^\"]*\"|'[^']*'|\S+)"
+                r"|\s+-{1,2}[A-Za-z][\w-]*(?:=\S+)?)*\s+push\b"
                 r"|\bgh\s+pr\s+(?:ready|reopen)\b"
                 r"|/review\s+restart\b"
                 r"|\bmake\s+review-(?:restart|watch)\b",

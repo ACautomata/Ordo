@@ -108,7 +108,7 @@ class Workflow:
                 "from": patch.start,
                 "to": head,
                 "scope": patch.scope,
-                "history": review.findings,
+                "history": review.history(),
             },
         )
         (self.directory / "patch.txt").write_text(f"{patch.text}\nEnd of patch. Receipt: {receipt}\n")

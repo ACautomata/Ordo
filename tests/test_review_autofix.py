@@ -161,13 +161,23 @@ class CommandTriggersTest(unittest.TestCase):
         for command in (
             "git push",
             "git -C repo push origin HEAD",
+            "git -C \"my repo\" --no-pager push origin HEAD",
+            "git status && git push",
             "gh pr ready",
             "gh pr comment 7 --body '/review restart'",
             "make review-restart",
             "make review-watch",
         ):
             self.assertTrue(autofix.CommandTriggers(command).triggers_review(), command)
-        for command in ("git status", "gh pr view", "make review-resolve", "make test"):
+        for command in (
+            "git status",
+            "git commit -m \"fix push handling\"",
+            "git log --grep push",
+            "git log -grep push",
+            "gh pr view",
+            "make review-resolve",
+            "make test",
+        ):
             self.assertFalse(autofix.CommandTriggers(command).triggers_review(), command)
 
 

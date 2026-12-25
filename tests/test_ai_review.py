@@ -245,6 +245,7 @@ class ReviewEvents(unittest.TestCase):
         self.assertFalse(self.repo.labels)
         self.repo.push("third leak")
         self.event(deep=[dict(BLOCKER, evidence="Same issue")])
+        self.assertNotIn("F001", self.calls[-1][1]["history"])
         self.assertIn("dismissed", self.repo.summary)
         self.assertNotIn("Same issue", self.repo.summary)
 
