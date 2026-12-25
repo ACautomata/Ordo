@@ -2,4 +2,4 @@
 # Enforce Conventional Commits on every commit message.
 set -eu
 repo_root=$(git rev-parse --show-toplevel)
-exec python3 "$repo_root/.githooks/lib/lint_git.py" message "$1"
+MSG="$1" make -s --no-print-directory -C "$repo_root" hook-commit-msg || exit 1

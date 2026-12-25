@@ -14,6 +14,9 @@ from pathlib import Path
 from review.github import CLEAN, PAUSE, GitHub, Patch
 from review.model import KEY, Report, Review
 
+DISMISS = re.compile(r"/review dismiss (F[0-9]{3,})(?::\s*(.+))?")
+MAX_REASON = 500
+
 
 @dataclass
 class Workflow:
@@ -29,7 +32,8 @@ class Workflow:
             if event["action"] != "created" or "pull_request" not in event["issue"]:
                 return False
             command = message["body"].strip()
-            if not re.fullmatch(r"/review (restart|dismiss F[0-9]{3,})", command):
+            dismiss = DISMISS.fullmatch(command)
+            if command != "/review restart" and dismiss is None:
                 return False
         elif event["action"] not in ("opened", "ready_for_review", "reopened", "synchronize"):
             return False
@@ -61,10 +65,14 @@ class Workflow:
             ):
                 return False
             review.last_command = message["id"]
-            if command.startswith("/review dismiss "):
-                entry = review.findings.get(command.split()[-1])
+            if dismiss:
+                entry = review.findings.get(dismiss.group(1))
                 if entry and entry["status"] in ("open", "regressed"):
-                    entry.update(status="dismissed", proof=f"Dismissed by {sender['login']}")
+                    proof = f"Dismissed by {sender['login']}"
+                    reason = (dismiss.group(2) or "").strip()
+                    if reason:
+                        proof += f": {reason[:MAX_REASON]}"
+                    entry.update(status="dismissed", proof=proof)
                     self.commit(pr, comment, review)
                 return False
             if review.verdict != "paused":
@@ -100,7 +108,7 @@ class Workflow:
                 "from": patch.start,
                 "to": head,
                 "scope": patch.scope,
-                "history": review.findings,
+                "history": review.history(),
             },
         )
         (self.directory / "patch.txt").write_text(f"{patch.text}\nEnd of patch. Receipt: {receipt}\n")

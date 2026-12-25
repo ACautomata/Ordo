@@ -16,9 +16,9 @@ Checks Python OOP/composition rules with Python's AST (pure structural analysis,
     PY603  Rule 6: imports inside functions, methods or class bodies
 
 Usage:
-    lint_python.py                        # check repo .py files (working tree)
-    lint_python.py --staged               # check staged .py blobs from the git index
-    lint_python.py path/to/file.py ...    # check specific working-tree files
+    .githooks/lib/lint_python.py                        # check repo .py files (working tree)
+    .githooks/lib/lint_python.py --staged               # check staged .py blobs from the git index
+    .githooks/lib/lint_python.py path/to/file.py ...    # check specific working-tree files
 """
 
 from __future__ import annotations

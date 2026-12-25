@@ -6,9 +6,10 @@ labels, Actions secrets, local git hooksPath, or Claude plugins. This script
 reconciles them on GitHub and locally from files in the repository.
 
 Usage:
-    python3 .github/scripts/bootstrap_repo.py            # bootstrap now
-    python3 .github/scripts/bootstrap_repo.py --auto     # non-interactive (SessionStart)
-    python3 .github/scripts/bootstrap_repo.py --dry-run  # preview actions
+    make bootstrap            # bootstrap now
+    make bootstrap-auto       # non-interactive (SessionStart)
+    make bootstrap-dry-run    # preview actions
+    make hooks                # enable local git hooks only (--hooks-only)
 
 Secrets are write-only on GitHub: the value for ANTHROPIC_API_KEY is read from
 the process environment or a gitignored `.env` file at the repo root.
@@ -24,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 RULESET_DIR = ROOT / ".github" / "rulesets"
 TRIAGE_DOC = ROOT / "docs" / "agents" / "triage-labels.md"
 ENV_FILE = ROOT / ".env"
@@ -337,7 +338,7 @@ class Bootstrapper:
             self.warnings.append(
                 "Actions secret ANTHROPIC_API_KEY is missing. Add it to a gitignored .env file "
                 "(`echo 'ANTHROPIC_API_KEY=<key>' >> .env`), then run "
-                "`python3 .github/scripts/bootstrap_repo.py` (or `gh secret set ANTHROPIC_API_KEY`)."
+                "`make bootstrap` (or `gh secret set ANTHROPIC_API_KEY`)."
             )
             return
         if self.dry_run:
@@ -391,6 +392,14 @@ class Bootstrapper:
         if ok and not self.dry_run:
             self.done["plugins"] = True
 
+    def enable_hooks(self) -> int:
+        self.step_hooks()
+        for action in self.actions:
+            print(action)
+        for warning in self.warnings:
+            print(f"Template bootstrap needs attention: {warning}", file=sys.stderr)
+        return 1 if self.warnings else 0
+
     def execute(self) -> int:
         self.step_hooks()
         self.step_develop()
@@ -422,7 +431,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Bootstrap a repository from this template.")
     parser.add_argument("--auto", action="store_true", help="non-interactive mode; always exits 0")
     parser.add_argument("--dry-run", action="store_true", help="print actions without applying")
+    parser.add_argument("--hooks-only", action="store_true", help="only enable local git hooks")
     args = parser.parse_args(argv)
+    if args.hooks_only:
+        return Bootstrapper(auto=True, dry_run=args.dry_run).enable_hooks()
     return Bootstrapper(auto=args.auto, dry_run=args.dry_run).execute()
 
 

@@ -13,7 +13,7 @@ from copy import deepcopy
 from pathlib import Path
 from unittest import mock
 
-SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / ".github"
 sys.path.insert(0, str(SCRIPTS))
 import ai_review
 
@@ -245,8 +245,32 @@ class ReviewEvents(unittest.TestCase):
         self.assertFalse(self.repo.labels)
         self.repo.push("third leak")
         self.event(deep=[dict(BLOCKER, evidence="Same issue")])
+        self.assertNotIn("F001", self.calls[-1][1]["history"])
         self.assertIn("dismissed", self.repo.summary)
         self.assertNotIn("Same issue", self.repo.summary)
+
+    def test_dismiss_records_reason_without_mentions_or_issue_links(self):
+        self.event([BLOCKER])
+        self.event(command="/review dismiss F001: intentional test hook", serial=101, sender=AUTHOR)
+        self.assertIn("F001 · blocker · open", self.repo.summary)
+        self.event(
+            command="/review dismiss F001: not reproducible; @alice see #77",
+            serial=102,
+            sender=MAINTAINER,
+        )
+        self.assertIn("F001 · blocker · dismissed", self.repo.summary)
+        self.assertIn("Dismissed by sam: not reproducible", self.repo.summary)
+        self.assertNotIn("@alice", self.repo.summary)
+        self.assertNotIn("#77", self.repo.summary)
+
+    def test_dismiss_reason_must_be_single_line_and_is_truncated(self):
+        self.event([BLOCKER])
+        self.event(command="/review dismiss F001: line one\nline two", serial=103, sender=MAINTAINER)
+        self.assertIn("F001 · blocker · open", self.repo.summary)
+        self.event(command="/review dismiss F001: " + "x" * 600, serial=104, sender=MAINTAINER)
+        self.assertIn("F001 · blocker · dismissed", self.repo.summary)
+        self.assertIn("x" * 500, self.repo.summary)
+        self.assertNotIn("x" * 501, self.repo.summary)
 
     def test_pause_then_author_restart_and_ignore_replays(self):
         self.event([BLOCKER])

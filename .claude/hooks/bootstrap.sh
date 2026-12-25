@@ -4,15 +4,14 @@
 set -u
 
 repo_root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-script="$repo_root/.github/scripts/bootstrap_repo.py"
 
 cat >/dev/null 2>/dev/null || true
 
-if [ ! -f "$script" ] || ! command -v python3 >/dev/null 2>&1; then
+if [ ! -f "$repo_root/Makefile" ] || ! command -v make >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
   exit 0
 fi
 
-output=$(python3 "$script" --auto 2>&1) || true
+output=$(make -s --no-print-directory -C "$repo_root" bootstrap-auto 2>&1) || true
 if [ -n "$output" ]; then
   printf '%s\n' "$output"
 fi

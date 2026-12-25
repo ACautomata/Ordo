@@ -12,7 +12,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 LINTER_PATH = ROOT / ".githooks" / "lib" / "lint_python.py"
-BOOTSTRAP_PATH = ROOT / ".github" / "scripts" / "bootstrap_repo.py"
+BOOTSTRAP_PATH = ROOT / ".github" / "bootstrap_repo.py"
 
 
 class LinterLoader:
