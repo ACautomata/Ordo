@@ -1,6 +1,6 @@
 # Git Flow 开发流程
 
-分支模型、提交规范与 PR 规则以 `gitflow.toml` 为准，由 `ordo/lint_git.py` 执行（`make help` 列出任务；`python3 -m ordo.lint_git --help` 列出全部子命令）。
+分支模型、提交规范与 PR 规则以 `gitflow.toml` 为准，由 `.githooks/lib/lint_git.py` 执行（`make help` 列出任务；`python3 .githooks/lib/lint_git.py --help` 列出全部子命令）。
 
 ## 合并流程
 
@@ -99,7 +99,7 @@ Issue 本身只做**关闭**（保留可追溯记录，不做物理删除）；�
 
 ## 初始化新仓库
 
-仓库已内置 `.claude/settings.json` 的 `SessionStart` hook（`.claude/hooks/bootstrap.sh`）。在新目录第一次启动 Claude Code 并接受工作区信任后，会自动通过 `make bootstrap-auto` 调用 `ordo/bootstrap_repo.py --auto`（幂等；rulesets 按内容哈希比对，规则文件变化时会自动重新同步）：
+仓库已内置 `.claude/settings.json` 的 `SessionStart` hook（`.claude/hooks/bootstrap.sh`）。在新目录第一次启动 Claude Code 并接受工作区信任后，会自动通过 `make bootstrap-auto` 调用 `.github/bootstrap_repo.py --auto`（幂等；rulesets 按内容哈希比对，规则文件变化时会自动重新同步）：
 
 - 启用本地 hooks（`core.hooksPath = .githooks`）；
 - 创建并推送 `develop` 分支（若远端不存在）；
@@ -129,4 +129,4 @@ make bootstrap-dry-run    # 预览
 
 ## Python 提交前检查
 
-`pre-commit` 除分支名外，还会运行 `make lint-python-staged`（即 `python3 -m ordo.lint_python --staged`）检查暂存区 `.py` 文件的 Python OOP/组合规则（参数与覆盖范围说明见 `python-rules.toml` 头部注释，规则码见 `ordo/lint_python.py` docstring）。CI 的 `git-flow` 检查同时跑 `make lint-python` 与 `make test`。
+`pre-commit` 除分支名外，还会运行 `make lint-python-staged`（即 `python3 .githooks/lib/lint_python.py --staged`）检查暂存区 `.py` 文件的 Python OOP/组合规则（参数与覆盖范围说明见 `python-rules.toml` 头部注释，规则码见 `.githooks/lib/lint_python.py` docstring）。CI 的 `git-flow` 检查同时跑 `make lint-python` 与 `make test`。

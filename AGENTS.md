@@ -24,8 +24,8 @@ Run the same checks locally: `make hooks` (once per clone), then `make check` (o
 
 ## Task runner
 
-Every task runs through the root `Makefile` (`make help` lists targets); task logic lives in the `ordo/` package. Never add a `scripts/` directory or call task code by file path from hooks, CI, or docs.
+Every task runs through the root `Makefile` (`make help` lists targets); task code lives under `.github/` and `.githooks/lib/`. Never add a `scripts/` directory or call task code by file path from hooks, CI, or docs.
 
 ## Python code style
 
-Python rules (OOP first, composition over inheritance) are enforced deterministically by `ordo/lint_python.py` (config and coverage notes in `python-rules.toml`) on staged files in `pre-commit` and on all files in CI (`make lint-python`).
+Python rules (OOP first, composition over inheritance) are enforced deterministically by `.githooks/lib/lint_python.py` (config and coverage notes in `python-rules.toml`) on staged files in `pre-commit` and on all files in CI (`make lint-python`).

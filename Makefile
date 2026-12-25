@@ -1,8 +1,12 @@
-# Ordo task runner. Every task runs through `make`; each target only invokes code in `ordo/`.
-# Hooks, CI workflows and docs call these targets instead of Python files by path.
+# Ordo task runner. Every task runs through `make`; each target only invokes code in
+# `.github/` and `.githooks/lib/`. Hooks, CI workflows and docs call these targets.
 
 PYTHON ?= python3
-ORDO = $(PYTHON) -m ordo
+LINT_GIT = $(PYTHON) .githooks/lib/lint_git.py
+LINT_PYTHON = $(PYTHON) .githooks/lib/lint_python.py
+BOOTSTRAP = $(PYTHON) .github/bootstrap_repo.py
+LIFECYCLE = $(PYTHON) .github/branch_lifecycle.py
+REVIEW = $(PYTHON) .github/ai_review.py
 
 .PHONY: help hooks lint lint-git lint-python lint-python-staged test check \
 	hook-pre-commit hook-commit-msg hook-pre-push lint-pull-request \
@@ -35,13 +39,13 @@ hooks:
 lint: lint-git lint-python
 
 lint-git:
-	$(ORDO).lint_git check
+	$(LINT_GIT) check
 
 lint-python:
-	$(ORDO).lint_python
+	$(LINT_PYTHON)
 
 lint-python-staged:
-	$(ORDO).lint_python --staged
+	$(LINT_PYTHON) --staged
 
 test:
 	$(PYTHON) -m unittest discover -s tests
@@ -49,45 +53,45 @@ test:
 check: lint test
 
 hook-pre-commit:
-	$(ORDO).lint_git branch
-	$(ORDO).lint_python --staged
+	$(LINT_GIT) branch
+	$(LINT_PYTHON) --staged
 
 hook-commit-msg:
-	$(ORDO).lint_git message "$(MSG)"
+	$(LINT_GIT) message "$(MSG)"
 
 hook-pre-push:
-	$(ORDO).lint_git pre-push
+	$(LINT_GIT) pre-push
 
 # Inputs come from the environment so multi-line PR descriptions are not spliced into the shell.
 lint-pull-request:
-	$(ORDO).lint_git pull-request "$$HEAD_BRANCH" "$$BASE_BRANCH" --body "$$PR_BODY"
+	$(LINT_GIT) pull-request "$$HEAD_BRANCH" "$$BASE_BRANCH" --body "$$PR_BODY"
 
 bootstrap:
-	$(ORDO).bootstrap_repo
+	$(BOOTSTRAP)
 
 bootstrap-dry-run:
-	$(ORDO).bootstrap_repo --dry-run
+	$(BOOTSTRAP) --dry-run
 
 bootstrap-auto:
-	$(ORDO).bootstrap_repo --auto
+	$(BOOTSTRAP) --auto
 
 lifecycle-pr:
-	$(ORDO).branch_lifecycle --pr "$(PR)"
+	$(LIFECYCLE) --pr "$(PR)"
 
 lifecycle-issue:
-	$(ORDO).branch_lifecycle --issue "$(ISSUE)"
+	$(LIFECYCLE) --issue "$(ISSUE)"
 
 lifecycle-deleted-ref:
-	$(ORDO).branch_lifecycle --deleted-ref "$(REF)"
+	$(LIFECYCLE) --deleted-ref "$(REF)"
 
 lifecycle-sweep:
-	$(ORDO).branch_lifecycle --sweep
+	$(LIFECYCLE) --sweep
 
 review-prepare:
-	$(ORDO).ai_review prepare
+	$(REVIEW) prepare
 
 review-gate:
-	$(ORDO).ai_review gate
+	$(REVIEW) gate
 
 review-publish:
-	$(ORDO).ai_review publish
+	$(REVIEW) publish

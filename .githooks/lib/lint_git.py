@@ -27,7 +27,7 @@ from pathlib import Path
 from subprocess import CompletedProcess, run
 from typing import Pattern
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = ROOT / "gitflow.toml"
 
 

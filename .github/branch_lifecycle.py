@@ -32,7 +32,7 @@ Usage (via make targets in the repository Makefile):
     make lifecycle-deleted-ref REF=BRANCH_NAME
     make lifecycle-sweep
 
-Or directly: python3 -m ordo.branch_lifecycle --pr NUMBER [--repo OWNER/REPO] [--dry-run]
+Or directly: python3 .github/branch_lifecycle.py --pr NUMBER [--repo OWNER/REPO] [--dry-run]
 """
 
 from __future__ import annotations

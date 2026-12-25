@@ -1,4 +1,4 @@
-# Deterministic checks for python.md rules, enforced by ordo/lint_python.py
+# Deterministic checks for python.md rules, enforced by .githooks/lib/lint_python.py
 # in the git pre-commit hook and in CI.
 #
 # Deterministic AST coverage:

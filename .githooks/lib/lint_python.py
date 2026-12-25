@@ -16,9 +16,9 @@ Checks Python OOP/composition rules with Python's AST (pure structural analysis,
     PY603  Rule 6: imports inside functions, methods or class bodies
 
 Usage:
-    python3 -m ordo.lint_python                        # check repo .py files (working tree)
-    python3 -m ordo.lint_python --staged               # check staged .py blobs from the git index
-    python3 -m ordo.lint_python path/to/file.py ...    # check specific working-tree files
+    .githooks/lib/lint_python.py                        # check repo .py files (working tree)
+    .githooks/lib/lint_python.py --staged               # check staged .py blobs from the git index
+    .githooks/lib/lint_python.py path/to/file.py ...    # check specific working-tree files
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from subprocess import CompletedProcess, TimeoutExpired, run
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = ROOT / "python-rules.toml"
 TRY_NODES = (ast.Try, ast.TryStar) if hasattr(ast, "TryStar") else (ast.Try,)
 FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
